@@ -67,6 +67,13 @@ services:
       rabbitmq:
         condition: service_healthy
 
+  frontend:
+    build: ./frontend
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    depends_on:
+      - app
+
 volumes:
   mysql_data:
   redis_data:

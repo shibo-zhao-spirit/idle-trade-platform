@@ -92,15 +92,17 @@
 
 ### Docker Compose
 
-需要 Docker 和 Docker Compose。复制环境变量文件后启动：
+需要 Docker 和 Docker Compose。复制环境变量文件、修改密码后启动：
 
 ```bash
 cp .env.example .env
-# 修改 .env 中的 DB_PASSWORD、JWT_SECRET、MYSQL_ROOT_PASSWORD
+# 修改 .env 中的 DB_PASSWORD、JWT_SECRET、MYSQL_ROOT_PASSWORD 等密码
 docker compose up --build
 ```
 
-Compose 将 `src/main/resources/db/schema.sql` 挂载到 MySQL 首次初始化目录，因此**仅在空的数据卷首次初始化时自动建表**；已有 `mysql_data` 数据卷不会再次执行该脚本。应用在 MySQL、Redis、RabbitMQ 健康后启动。服务端口：应用 `${SERVER_PORT:-8080}`、MySQL `3306`、Redis `6379`、RabbitMQ `5672`，管理界面 `15672`。
+启动后浏览器访问 <http://localhost:5173>。前端由 Nginx 提供静态页面，并将同源 `/api` 请求反向代理到 `app:8080`。修改前端代码后需重新运行 `docker compose up --build` 以重建镜像；容器版占用 `5173` 端口，不要与本地 `npm run dev` 同时启动。可通过 `FRONTEND_PORT` 修改容器版映射到主机的端口。
+
+Compose 将 `src/main/resources/db/schema.sql` 挂载到 MySQL 首次初始化目录，因此**仅在空的数据卷首次初始化时自动建表**；已有 `mysql_data` 数据卷不会再次执行该脚本。应用在 MySQL、Redis、RabbitMQ 健康后启动。服务端口：前端 `${FRONTEND_PORT:-5173}`、应用 `${SERVER_PORT:-8080}`、MySQL `3306`、Redis `6379`、RabbitMQ `5672`，管理界面 `15672`。
 
 ### 手动启动
 
