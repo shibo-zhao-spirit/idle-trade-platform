@@ -1,0 +1,5 @@
+package com.campus.trade.dto;
+
+import jakarta.validation.constraints.NotNull;
+
+public record CreateOrderRequest(@NotNull Long productId) {}

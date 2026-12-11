@@ -1,0 +1,3 @@
+package com.campus.trade.config;
+import com.baomidou.mybatisplus.annotation.FieldFill; import com.baomidou.mybatisplus.core.handlers.MetaObjectHandler; import org.apache.ibatis.reflection.MetaObject; import org.springframework.context.annotation.Bean; import org.springframework.context.annotation.Configuration; import java.time.LocalDateTime;
+@Configuration public class MybatisConfig { @Bean public MetaObjectHandler timestampHandler(){return new MetaObjectHandler(){public void insertFill(MetaObject m){strictInsertFill(m,"createdAt",LocalDateTime.class,LocalDateTime.now());strictInsertFill(m,"updatedAt",LocalDateTime.class,LocalDateTime.now());}public void updateFill(MetaObject m){strictUpdateFill(m,"updatedAt",LocalDateTime.class,LocalDateTime.now());}};} }

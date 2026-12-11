@@ -1,0 +1,168 @@
+# 旧物新主（二手闲置交易平台）
+
+面向二手闲置物品发布与交易的 Spring Boot 后端 + Vue 3 前端示例。仓库提供 REST API、基础交易闭环和 `frontend/` 前端工程。
+
+## 技术栈
+
+- Java 17、Spring Boot 3.3.5、Spring MVC、Bean Validation、Spring Security
+- MyBatis-Plus 3.5.7、MySQL 8、Redis 7、RabbitMQ 3
+- JWT（JJWT 0.12.6）、Maven、JUnit 5、Spring Boot Test、H2 测试库
+
+## 功能清单
+
+- 用户注册、登录、JWT 认证。
+- 商品发布、分页/分类列表、详情、编辑、上下架。
+- 订单创建、买卖双方订单列表与详情、模拟支付回调、买家确认完成、超时关单。
+- 议价、卖家接受或拒绝、过期状态。
+- 求购发布、本人列表和关闭；新商品按分类、标题关键词及预算匹配通知。
+- 收藏商品、收藏列表、降价和售罄/下架通知；站内通知分页、未读数和标记已读。
+- 已完成订单评价，并按评价调整信用分。
+
+## 核心设计
+
+- **防止超卖**：库存通过单条条件 SQL `stock > 0 AND status = 'ON_SALE'` 扣减；只有更新成功才创建订单。取消待支付订单时条件更新状态并返还库存。
+- **订单状态**：`PENDING_PAYMENT -> PAID -> COMPLETED`，或 `PENDING_PAYMENT -> CANCELLED`。支付、完成、取消均使用带原状态条件的更新。
+- **支付回调幂等**：金额用 `BigDecimal.compareTo` 校验；同一已支付订单重复收到相同流水号会成功返回，不同流水号会拒绝。此端点为本地模拟入口，不校验第三方签名。
+- **超时关单**：创建订单和 `ORDER_TIMEOUT` 本地消息在同一事务写入；定时发布器重试待发送消息，将订单 ID 投递到 RabbitMQ TTL 延迟队列，死信队列消费者执行条件关单和库存返还。关单仅影响仍待支付订单。
+- **议价状态**：`PENDING -> ACCEPTED / REJECTED / EXPIRED`。只有商品卖家可决策；接受时用议价金额创建订单并沿用条件扣库存逻辑。
+- **求购匹配**：新上架商品匹配状态为 `OPEN` 且分类完全相等的求购；关键词按去空格、不区分大小写的标题字面包含判断，预算需不低于商品价格。
+- **收藏通知**：商品降价或从在售变为不可售时，通知其收藏者。求购匹配和收藏通知当前直接写入数据库事务。
+- **信用分**：初始 100，评价 1–2 分扣 5，5 分加 1，3–4 分不变，范围限制在 0–100；低于 60 禁止发布商品和下单。
+- **Redis 缓存**：商品详情按 `product:detail:{id}` 缓存 10 分钟；商品编辑、上下架、订单扣库存和超时返还库存时失效。Redis 不可用时详情查询回源数据库。
+- **越权防护**：除注册/登录外接口均需 JWT。商品编辑仅卖家本人；订单详情限买卖双方、完成仅买家；议价决策仅卖家；求购关闭仅发布者；通知仅本人读取/标记；评价仅已完成订单参与者且每位参与者每单一次。
+- **统一错误格式**：业务、参数校验和未处理异常均返回 `success/data/error/message` 结构；未认证请求由 JWT 过滤器返回同一结构。
+
+## 表结构概览
+
+`src/main/resources/db/schema.sql` 定义以下表：
+
+| 表 | 用途 |
+| --- | --- |
+| `sys_user` | 账号、密码哈希、联系方式、信用分 |
+| `product` | 商品信息、价格、库存和上架状态 |
+| `trade_order` | 买卖双方、成交价、订单状态、支付流水及超时时间 |
+| `local_message` | 订单超时消息的事务发件箱和重试状态 |
+| `bargain` | 买家报价、卖家决策状态及关联订单 |
+| `want_buy` | 求购分类、关键词、预算和状态 |
+| `favorite` | 用户与商品收藏关系 |
+| `notification` | 站内通知及已读状态 |
+| `review` | 订单评价及评价对象 |
+
+价格和预算字段使用 `DECIMAL(12,2)`。表间业务 ID 当前未声明外键约束。
+
+## API 列表
+
+除注册和登录外，以下接口均需 `Authorization: Bearer <JWT>`。参数省略时分页默认 `page=1,size=20`。
+
+| 方法 | 路径 | 说明 | 需登录 |
+| --- | --- | --- | --- |
+| POST | `/api/auth/register` | 注册 | 否 |
+| POST | `/api/auth/login` | 登录并签发 JWT | 否 |
+| POST | `/api/products` | 发布商品 | 是 |
+| GET | `/api/products` | 在售商品分页列表，可传 `category` | 是 |
+| GET | `/api/products/mine?page=&size=` | 我的商品分页列表，按创建时间倒序 | 是 |
+| GET | `/api/products/{id}` | 商品详情 | 是 |
+| PUT | `/api/products/{id}` | 编辑本人商品 | 是 |
+| PATCH | `/api/products/{id}/status?status=ON_SALE\|OFF_SHELF` | 修改本人商品状态 | 是 |
+| POST | `/api/orders` | 创建订单（JSON: `productId`） | 是 |
+| POST | `/api/orders/pay-callback` | 模拟支付回调（JSON: `orderId,paymentSerialNo,amount`） | 是 |
+| GET | `/api/orders/mine` | 我买入的订单分页列表 | 是 |
+| GET | `/api/orders/sold` | 我卖出的订单分页列表 | 是 |
+| GET | `/api/orders/{id}` | 订单详情（仅参与者） | 是 |
+| POST | `/api/orders/{id}/complete` | 买家确认完成 | 是 |
+| POST | `/api/orders/{id}/cancel` | 买家取消待支付订单并返还库存 | 是 |
+| POST | `/api/orders/{orderId}/reviews` | 对已完成订单评价 | 是 |
+| POST | `/api/bargains` | 提交议价 | 是 |
+| POST | `/api/bargains/{id}/accept` | 卖家接受议价 | 是 |
+| POST | `/api/bargains/{id}/reject` | 卖家拒绝议价 | 是 |
+| GET | `/api/bargains/sent` | 我发出的议价 | 是 |
+| GET | `/api/bargains/received` | 我收到的议价 | 是 |
+| POST | `/api/want-buys` | 发布求购 | 是 |
+| GET | `/api/want-buys?page=&size=` | 全部未关闭求购分页列表，按创建时间倒序 | 是 |
+| GET | `/api/want-buys/mine` | 我的求购 | 是 |
+| POST | `/api/want-buys/{id}/close` | 关闭本人求购 | 是 |
+| POST | `/api/favorites/{productId}` | 收藏商品 | 是 |
+| DELETE | `/api/favorites/{productId}` | 取消收藏 | 是 |
+| GET | `/api/favorites/mine` | 我的收藏 | 是 |
+| GET | `/api/notifications/mine` | 我的通知分页列表 | 是 |
+| GET | `/api/notifications/unread-count` | 未读通知数 | 是 |
+| POST | `/api/notifications/{id}/read` | 标记本人通知已读 | 是 |
+
+## 本地启动
+
+### Docker Compose
+
+需要 Docker 和 Docker Compose。复制环境变量文件后启动：
+
+```bash
+cp .env.example .env
+# 修改 .env 中的 DB_PASSWORD、JWT_SECRET、MYSQL_ROOT_PASSWORD
+docker compose up --build
+```
+
+Compose 将 `src/main/resources/db/schema.sql` 挂载到 MySQL 首次初始化目录，因此**仅在空的数据卷首次初始化时自动建表**；已有 `mysql_data` 数据卷不会再次执行该脚本。应用在 MySQL、Redis、RabbitMQ 健康后启动。服务端口：应用 `${SERVER_PORT:-8080}`、MySQL `3306`、Redis `6379`、RabbitMQ `5672`，管理界面 `15672`。
+
+### 手动启动
+
+需要 Java 17、Maven、MySQL 8、Redis 7 和 RabbitMQ 3。先创建数据库和账号，并在 MySQL 中执行 schema：
+
+```bash
+mysql -u root -p -e "CREATE DATABASE campus_trade CHARACTER SET utf8mb4; CREATE USER 'campus_dev'@'%' IDENTIFIED BY 'change_me'; GRANT ALL PRIVILEGES ON campus_trade.* TO 'campus_dev'@'%';"
+mysql -u root -p campus_trade < src/main/resources/db/schema.sql
+cp .env.example .env
+```
+
+按实际账号、密码和地址修改 `.env`，并在 Bash 中加载变量后，在仓库根目录运行：
+
+```bash
+set -a
+. ./.env
+set +a
+mvn spring-boot:run
+```
+
+也可先构建，再运行 `java -jar target/campus-idle-trade-0.0.1-SNAPSHOT.jar`。
+
+## 环境变量
+
+应用读取以下变量；`.env.example` 中的应用变量名与 `application.yml` 一致。Compose 的应用容器会将数据库、Redis、RabbitMQ 主机名覆盖为服务名。
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `SERVER_PORT` | `8080` | 应用监听端口 |
+| `DB_URL` | 本机 `campus_trade` JDBC URL | JDBC 连接串；Compose 自动指向 `mysql` 服务 |
+| `DB_USERNAME` | `campus_dev` | MySQL 应用用户 |
+| `DB_PASSWORD` | `change_me` | MySQL 应用密码 |
+| `REDIS_HOST` | `localhost` | Redis 主机；Compose 使用 `redis` |
+| `REDIS_PORT` | `6379` | Redis 端口 |
+| `REDIS_PASSWORD` | 空 | Redis 密码 |
+| `RABBITMQ_HOST` | `localhost` | RabbitMQ 主机；Compose 使用 `rabbitmq` |
+| `RABBITMQ_PORT` | `5672` | RabbitMQ AMQP 端口 |
+| `RABBITMQ_USERNAME` | `guest` | RabbitMQ 用户 |
+| `RABBITMQ_PASSWORD` | `guest` | RabbitMQ 密码 |
+| `JWT_SECRET` | 本地示例密钥 | JWT HMAC 密钥，至少 32 字节；部署时替换 |
+| `JWT_TTL_SECONDS` | `86400` | JWT 有效期秒数 |
+| `MYSQL_ROOT_PASSWORD` | `change_root_me` | 仅 Compose MySQL root 初始化密码，不由应用读取 |
+
+`.env` 不提交到版本库。手动运行时 Spring Boot 默认读取的不是 `.env` 文件本身；请将变量导出到进程环境或由启动工具加载。
+
+## 前端启动
+
+前端在 `frontend/`，Vue 3 + Vite，无重型 UI 库。先按上文启动后端（默认 8080），再：
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+开发服务器默认 `http://localhost:5173`，`/api` 请求经 Vite 代理转发到 `http://localhost:8080`，前端代码只用相对路径。生产构建：`npm run build`，产物在 `frontend/dist/`。
+
+页面包括：注册/登录、商品列表/详情/发布、我的商品（上下架、改价）、订单（买入/卖出、模拟支付、确认完成、评价）、议价（发出/收到、接受/拒绝）、求购发布与我的求购、收藏、通知（未读角标、标记已读）。
+
+## 测试
+
+运行 `mvn test`。当前集成测试使用 H2 MySQL 兼容模式和 `schema-test.sql`。`PlatformIntegrationTest` 覆盖：注册登录和认证、商品访问控制、商品详情、并发下单不超卖、支付回调重复调用、超时关单返还库存及已支付订单不关单、订单详情越权、议价接受/拒绝和售罄失败、求购匹配与收藏降价通知、完成订单评价/信用分/重复评价、议价和求购资源归属检查。
+
+
+

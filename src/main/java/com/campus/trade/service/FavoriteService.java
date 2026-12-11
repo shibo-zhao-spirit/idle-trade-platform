@@ -1,0 +1,7 @@
+package com.campus.trade.service;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper; import com.campus.trade.common.*; import com.campus.trade.entity.*; import com.campus.trade.mapper.*; import java.util.List; import org.springframework.dao.DuplicateKeyException; import org.springframework.stereotype.Service; import org.springframework.transaction.annotation.Transactional;
+@Service public class FavoriteService {private final FavoriteMapper favorites;private final ProductMapper products;public FavoriteService(FavoriteMapper favorites,ProductMapper products){this.favorites=favorites;this.products=products;}
+ @Transactional public void add(long productId){Product p=products.selectById(productId);if(p==null)throw ApiException.notFound();if(p.getSellerId().equals(CurrentUser.id()))throw ApiException.badRequest("Cannot favorite your own product");Favorite f=new Favorite();f.setUserId(CurrentUser.id());f.setProductId(productId);try{favorites.insert(f);}catch(DuplicateKeyException ignored){}}
+ public void remove(long productId){favorites.delete(new LambdaQueryWrapper<Favorite>().eq(Favorite::getUserId,CurrentUser.id()).eq(Favorite::getProductId,productId));}
+ public List<Product> mine(){List<Favorite> list=favorites.selectList(new LambdaQueryWrapper<Favorite>().eq(Favorite::getUserId,CurrentUser.id()).orderByDesc(Favorite::getCreatedAt));return list.stream().map(f->products.selectById(f.getProductId())).filter(java.util.Objects::nonNull).toList();}
+}

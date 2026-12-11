@@ -1,0 +1,4 @@
+package com.campus.trade.entity;
+import com.baomidou.mybatisplus.annotation.*; import java.time.LocalDateTime;
+@TableName("review") public class Review { @TableId(type=IdType.AUTO) private Long id; private Long orderId; private Long reviewerId; private Long revieweeId; private Integer score; private String content; private LocalDateTime createdAt;
+public Long getId(){return id;} public void setId(Long v){id=v;} public Long getOrderId(){return orderId;} public void setOrderId(Long v){orderId=v;} public Long getReviewerId(){return reviewerId;} public void setReviewerId(Long v){reviewerId=v;} public Long getRevieweeId(){return revieweeId;} public void setRevieweeId(Long v){revieweeId=v;} public Integer getScore(){return score;} public void setScore(Integer v){score=v;} public String getContent(){return content;} public void setContent(String v){content=v;} public LocalDateTime getCreatedAt(){return createdAt;} public void setCreatedAt(LocalDateTime v){createdAt=v;} }
