@@ -16,3 +16,6 @@ spring:
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
+app:
+  demo-seed:
+    enabled: false

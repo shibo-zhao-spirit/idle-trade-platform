@@ -104,6 +104,12 @@ docker compose up --build
 
 Compose 将 `src/main/resources/db/schema.sql` 挂载到 MySQL 首次初始化目录，因此**仅在空的数据卷首次初始化时自动建表**；已有 `mysql_data` 数据卷不会再次执行该脚本。应用在 MySQL、Redis、RabbitMQ 健康后启动。服务端口：前端 `${FRONTEND_PORT:-5173}`、应用 `${SERVER_PORT:-8080}`、MySQL `3306`、Redis `6379`、RabbitMQ `5672`，管理界面 `15672`。
 
+### 演示数据
+
+应用启动时默认创建演示账号和商品、求购数据。账号为 `demo1` / `123456`（演示卖家小林）和 `demo2` / `123456`（演示买家小周）。**仅供本地演示，生产环境请删除演示账号或改密，并可用 `DEMO_SEED_ENABLED=false` 关闭种子。**
+
+账号按用户名检查，已存在账号会复用且不会重置密码；商品表为空时才插入约 16 件示例商品，求购表为空时才插入约 4 条示例求购，两张表分别判断。任一表已有数据时都不会覆盖或追加该类演示数据。种子失败会记录醒目的错误日志，应用仍继续启动，因为演示数据不是核心功能。
+
 ### 手动启动
 
 需要 Java 17、Maven、MySQL 8、Redis 7 和 RabbitMQ 3。先创建数据库和账号，并在 MySQL 中执行 schema：

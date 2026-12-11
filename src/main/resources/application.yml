@@ -23,6 +23,8 @@ mybatis-plus:
     db-config:
       id-type: auto
 app:
+  demo-seed:
+    enabled: ${DEMO_SEED_ENABLED:true}
   jwt:
     secret: ${JWT_SECRET:local-development-secret-key-change-before-use-123456}
     ttl-seconds: ${JWT_TTL_SECONDS:86400}
