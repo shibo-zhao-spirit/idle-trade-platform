@@ -76,7 +76,7 @@ class PlatformIntegrationTest {
         String response=mvc.perform(post("/api/products").header("Authorization","Bearer "+seller.token()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(productRequest())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("ON_SALE")).andReturn().getResponse().getContentAsString();
         long id=json.readTree(response).path("data").path("id").asLong();
-        mvc.perform(get("/api/products/"+id).header("Authorization","Bearer "+seller.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data.title").value("Desk lamp"));
+        mvc.perform(get("/api/products/"+id).header("Authorization","Bearer "+seller.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data.title").value("Desk lamp")).andExpect(jsonPath("$.data.sellerNickname").value("seller-user")).andExpect(jsonPath("$.data.sellerCreditScore").value(100));
     }
     @Test void concurrentOrderCreationDoesNotOversell() throws Exception {
         AuthResponse seller=register("race-seller"), buyer1=register("race-buyer1"), buyer2=register("race-buyer2"); Product product=createProduct(seller,1);
@@ -118,7 +118,19 @@ class PlatformIntegrationTest {
     }
     @Test void myProductsOnlyReturnsCurrentUsersProducts() throws Exception {
         AuthResponse seller=register("mine-products-seller"), other=register("mine-products-other"); Product own=createProduct(seller,1); createProduct(other,1);
-        mvc.perform(get("/api/products/mine?page=1&size=100").header("Authorization","Bearer "+seller.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data.records.length()").value(1)).andExpect(jsonPath("$.data.records[0].id").value(own.getId()));
+        mvc.perform(get("/api/products/mine?page=1&size=100").header("Authorization","Bearer "+seller.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data.records.length()").value(1)).andExpect(jsonPath("$.data.records[0].id").value(own.getId())).andExpect(jsonPath("$.data.records[0].sellerNickname").value("mine-products-seller")).andExpect(jsonPath("$.data.records[0].sellerCreditScore").value(100));
+    }
+    @Test void productListFavoritesOrdersAndBargainsReturnNicknames() throws Exception {
+        AuthResponse seller=register("nickname-seller"), buyer=register("nickname-buyer"); Product product=createProduct(seller,2);
+        mvc.perform(get("/api/products?page=1&size=100").header("Authorization","Bearer "+buyer.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data.records[0].sellerNickname").value("nickname-seller")).andExpect(jsonPath("$.data.records[0].sellerCreditScore").value(100));
+        mvc.perform(post("/api/favorites/"+product.getId()).header("Authorization","Bearer "+buyer.token())).andExpect(status().isOk());
+        mvc.perform(get("/api/favorites/mine").header("Authorization","Bearer "+buyer.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data[0].sellerNickname").value("nickname-seller"));
+        long orderId=createOrder(buyer,product);
+        mvc.perform(get("/api/orders/mine?page=1&size=100").header("Authorization","Bearer "+buyer.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data.records[0].buyerNickname").value("nickname-buyer")).andExpect(jsonPath("$.data.records[0].sellerNickname").value("nickname-seller"));
+        mvc.perform(get("/api/orders/"+orderId).header("Authorization","Bearer "+buyer.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data.buyerNickname").value("nickname-buyer")).andExpect(jsonPath("$.data.sellerNickname").value("nickname-seller"));
+        long bargain=createBargain(buyer,product,new BigDecimal("25.00"));
+        mvc.perform(get("/api/bargains/sent").header("Authorization","Bearer "+buyer.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data[0].buyerNickname").value("nickname-buyer")).andExpect(jsonPath("$.data[0].sellerNickname").value("nickname-seller"));
+        mvc.perform(get("/api/bargains/received").header("Authorization","Bearer "+seller.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data[0].id").value(bargain)).andExpect(jsonPath("$.data[0].buyerNickname").value("nickname-buyer")).andExpect(jsonPath("$.data[0].sellerNickname").value("nickname-seller"));
     }
     @Test void wantBuyListExcludesClosedRequests() throws Exception {
         AuthResponse buyer=register("want-list-buyer");

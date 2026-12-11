@@ -99,7 +99,7 @@
                 type="button"
                 class="btn btn-danger btn-sm"
                 :disabled="busyOrderId === order.id"
-                @click="handleCancel(order)"
+                @click="requestOrderAction('cancel', order)"
               >
                 {{ busyOrderId === order.id && busyAction === 'cancel' ? '取消中...' : '取消订单' }}
               </button>
@@ -109,7 +109,7 @@
                 type="button"
                 class="btn btn-success btn-sm"
                 :disabled="busyOrderId === order.id"
-                @click="handleComplete(order)"
+                @click="requestOrderAction('complete', order)"
               >
                 {{ busyOrderId === order.id && busyAction === 'complete' ? '处理中...' : '确认完成' }}
               </button>
@@ -185,7 +185,7 @@
         </article>
       </div>
 
-      <div class="pagination">
+      <div v-if="totalPages > 1" class="pagination">
         <button
           type="button"
           class="btn btn-outline btn-sm"
@@ -207,12 +207,24 @@
         </button>
       </div>
     </template>
+
+    <ConfirmDialog
+      :open="Boolean(pendingOrderConfirm)"
+      :title="pendingOrderConfirm?.action === 'cancel' ? '确认取消订单' : '确认完成订单'"
+      :message="orderConfirmMessage"
+      :confirm-text="pendingOrderConfirm?.action === 'cancel' ? '确认取消' : '确认完成'"
+      :variant="pendingOrderConfirm?.action === 'cancel' ? 'danger' : 'success'"
+      :busy="Boolean(pendingOrderConfirm && busyOrderId === pendingOrderConfirm.order.id)"
+      @confirm="confirmOrderAction"
+      @cancel="pendingOrderConfirm = null"
+    />
   </section>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { cancelOrder, completeOrder, fetchMyOrders, fetchSoldOrders, payOrderCallback } from '../api/orders'
 import { createReview } from '../api/reviews'
 import { formatDateTime, formatOrderStatus, formatPrice, orderStatusClass } from '../utils/format'
@@ -242,9 +254,19 @@ const reviewForm = reactive({
 })
 const errorMessage = ref('')
 const feedbackMessage = ref('')
+const pendingOrderConfirm = ref(null)
 
 const createdOrderId = computed(() => (typeof route.query.created === 'string' ? route.query.created : ''))
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / size.value)))
+const orderConfirmMessage = computed(() => {
+  if (!pendingOrderConfirm.value) return ''
+  const { action, order } = pendingOrderConfirm.value
+  const title = formatProductTitle(productTitleMap.value, order.productId)
+  if (action === 'cancel') {
+    return `确认取消订单 #${order.id}（${title}）？取消后需要重新下单。`
+  }
+  return `确认已完成订单 #${order.id}（${title}）？请确认已收到商品再操作。`
+})
 
 function isBuyer(order) {
   return currentUserId.value != null && Number(order?.buyerId) === Number(currentUserId.value)
@@ -362,6 +384,21 @@ async function handlePay(order) {
     busyOrderId.value = null
     busyAction.value = ''
   }
+}
+
+function requestOrderAction(action, order) {
+  pendingOrderConfirm.value = { action, order }
+}
+
+async function confirmOrderAction() {
+  if (!pendingOrderConfirm.value) return
+  const { action, order } = pendingOrderConfirm.value
+  if (action === 'cancel') {
+    await handleCancel(order)
+  } else {
+    await handleComplete(order)
+  }
+  pendingOrderConfirm.value = null
 }
 
 async function handleCancel(order) {

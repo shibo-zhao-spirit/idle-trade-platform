@@ -35,8 +35,17 @@
           type="text"
           maxlength="80"
           placeholder="其他分类筛选"
+          aria-label="自定义分类筛选"
         />
         <button type="submit" class="btn btn-outline btn-sm">筛选</button>
+        <button
+          v-if="customCategory || isCustomCategoryActive"
+          type="button"
+          class="btn btn-outline btn-sm"
+          @click="clearCustomCategory"
+        >
+          清除
+        </button>
       </form>
     </div>
 
@@ -48,7 +57,17 @@
       <p style="margin: 0 0 12px;">
         {{ activeCategory ? `分类「${activeCategory}」下暂无在售商品` : '暂无在售商品' }}
       </p>
-      <RouterLink to="/publish" class="btn btn-primary">去发布第一件商品</RouterLink>
+      <div style="display: flex; justify-content: center; gap: 10px; flex-wrap: wrap;">
+        <button
+          v-if="activeCategory"
+          type="button"
+          class="btn btn-outline"
+          @click="selectCategory('')"
+        >
+          查看全部商品
+        </button>
+        <RouterLink to="/publish" class="btn btn-primary">去发布第一件商品</RouterLink>
+      </div>
     </div>
 
     <template v-else>
@@ -58,9 +77,13 @@
           :key="item.id"
           :to="`/products/${item.id}`"
           class="product-card"
+          :style="getCategoryStyle(item.category)"
         >
           <div class="product-card-top">
-            <span class="badge badge-category">{{ item.category }}</span>
+            <span class="badge badge-category">
+              <span class="category-icon" aria-hidden="true">{{ getCategoryMeta(item.category).icon }}</span>
+              {{ item.category }}
+            </span>
             <span class="badge" :class="statusClass(item.status)">
               {{ formatStatus(item.status) }}
             </span>
@@ -76,7 +99,7 @@
         </RouterLink>
       </div>
 
-      <div class="pagination">
+      <div v-if="totalPages > 1" class="pagination">
         <button
           type="button"
           class="btn btn-outline btn-sm"
@@ -104,7 +127,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { fetchProducts } from '../api/products'
-import { PRESET_CATEGORIES } from '../utils/categories'
+import { PRESET_CATEGORIES, getCategoryMeta, getCategoryStyle } from '../utils/categories'
 import { formatPrice, formatStatus, statusClass } from '../utils/format'
 
 const records = ref([])
@@ -118,6 +141,9 @@ const loading = ref(false)
 const errorMessage = ref('')
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / size.value)))
+const isCustomCategoryActive = computed(
+  () => Boolean(activeCategory.value && !PRESET_CATEGORIES.includes(activeCategory.value))
+)
 
 async function loadProducts() {
   loading.value = true
@@ -150,6 +176,15 @@ function applyCustomCategory() {
   activeCategory.value = customCategory.value
   page.value = 1
   loadProducts()
+}
+
+function clearCustomCategory() {
+  customCategory.value = ''
+  if (activeCategory.value) {
+    activeCategory.value = ''
+    page.value = 1
+    loadProducts()
+  }
 }
 
 function changePage(nextPage) {

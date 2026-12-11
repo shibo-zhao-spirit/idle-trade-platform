@@ -21,11 +21,23 @@
     </div>
 
     <div v-else class="record-list">
-      <article v-for="item in items" :key="item.id" class="card record-item">
+      <article
+        v-for="item in items"
+        :key="item.id"
+        class="card record-item favorite-card"
+        :class="{
+          'is-sold-out': item.status === 'SOLD_OUT',
+          'is-off-shelf': item.status === 'OFF_SHELF'
+        }"
+        :style="getCategoryStyle(item.category)"
+      >
         <div class="record-main">
           <div class="record-info">
             <div class="record-badges">
-              <span class="badge badge-category">{{ item.category }}</span>
+              <span class="badge badge-category">
+                <span class="category-icon" aria-hidden="true">{{ getCategoryMeta(item.category).icon }}</span>
+                {{ item.category }}
+              </span>
               <span class="badge" :class="statusClass(item.status)">
                 {{ formatStatus(item.status) }}
               </span>
@@ -66,6 +78,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { fetchMyFavorites, removeFavorite } from '../api/favorites'
+import { getCategoryMeta, getCategoryStyle } from '../utils/categories'
 import { formatDateTime, formatPrice, formatStatus, statusClass } from '../utils/format'
 
 const items = ref([])

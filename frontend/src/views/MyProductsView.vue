@@ -32,7 +32,10 @@
           <div class="my-product-main">
             <div style="flex: 1; min-width: 220px;">
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
-                <span class="badge badge-category">{{ product.category }}</span>
+                <span class="badge badge-category" :style="getCategoryStyle(product.category)">
+                  <span class="category-icon" aria-hidden="true">{{ getCategoryMeta(product.category).icon }}</span>
+                  {{ product.category }}
+                </span>
                 <span class="badge" :class="statusClass(product.status)">
                   {{ formatStatus(product.status) }}
                 </span>
@@ -68,7 +71,7 @@
                 type="button"
                 class="btn btn-warning btn-sm"
                 :disabled="busyId === product.id"
-                @click="toggleStatus(product, 'OFF_SHELF')"
+                @click="requestOffShelf(product)"
               >
                 下架
               </button>
@@ -110,7 +113,7 @@
         </article>
       </div>
 
-      <div class="pagination">
+      <div v-if="totalPages > 1" class="pagination">
         <button
           type="button"
           class="btn btn-outline btn-sm"
@@ -132,13 +135,26 @@
         </button>
       </div>
     </template>
+
+    <ConfirmDialog
+      :open="Boolean(pendingOffShelf)"
+      title="确认下架商品"
+      :message="pendingOffShelf ? `确认下架商品「${pendingOffShelf.title}」？下架后其他同学将无法下单或发起议价。` : ''"
+      confirm-text="确认下架"
+      variant="warning"
+      :busy="Boolean(pendingOffShelf && busyId === pendingOffShelf.id)"
+      @confirm="confirmOffShelf"
+      @cancel="pendingOffShelf = null"
+    />
   </section>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { fetchMyProducts, updateProduct, updateProductStatus } from '../api/products'
+import { getCategoryMeta, getCategoryStyle } from '../utils/categories'
 import { formatDateTime, formatPrice, formatStatus, statusClass } from '../utils/format'
 
 const route = useRoute()
@@ -154,6 +170,7 @@ const editingId = ref(null)
 const editingPrice = ref('')
 const errorMessage = ref('')
 const feedbackMessage = ref('')
+const pendingOffShelf = ref(null)
 
 const createdId = computed(() => (typeof route.query.created === 'string' ? route.query.created : ''))
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / size.value)))
@@ -220,6 +237,17 @@ async function submitPriceUpdate(product) {
   } finally {
     busyId.value = null
   }
+}
+
+function requestOffShelf(product) {
+  pendingOffShelf.value = product
+}
+
+async function confirmOffShelf() {
+  const product = pendingOffShelf.value
+  if (!product) return
+  await toggleStatus(product, 'OFF_SHELF')
+  pendingOffShelf.value = null
 }
 
 async function toggleStatus(product, nextStatus) {

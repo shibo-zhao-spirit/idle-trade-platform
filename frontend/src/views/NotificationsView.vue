@@ -5,11 +5,22 @@
         <h1 class="page-title">消息通知</h1>
         <p class="page-subtitle">求购匹配、收藏商品降价或状态变更提醒</p>
       </div>
-      <button type="button" class="btn btn-outline" :disabled="loading" @click="loadNotifications">
-        刷新列表
-      </button>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <button
+          type="button"
+          class="btn btn-outline"
+          :disabled="loading || markingAll || !hasUnread"
+          @click="handleMarkAllRead"
+        >
+          {{ markingAll ? '标记中...' : '全部标为已读' }}
+        </button>
+        <button type="button" class="btn btn-outline" :disabled="loading || markingAll" @click="loadNotifications">
+          刷新列表
+        </button>
+      </div>
     </div>
 
+    <div v-if="feedbackMessage" class="alert alert-success">{{ feedbackMessage }}</div>
     <div v-if="errorMessage" class="alert alert-error">{{ errorMessage }}</div>
 
     <div v-if="loading" class="card empty-state">正在加载通知列表...</div>
@@ -39,8 +50,8 @@
                 <span class="stock-text">{{ formatDateTime(item.createdAt) }}</span>
               </div>
 
-              <h2 class="product-title">{{ item.title }}</h2>
-              <p class="notification-content">{{ item.content }}</p>
+              <h2 class="product-title">{{ formatNotificationTitle(item) }}</h2>
+              <p v-if="item.content" class="notification-content">{{ item.content }}</p>
             </div>
 
             <div class="record-actions">
@@ -58,7 +69,7 @@
         </article>
       </div>
 
-      <div class="pagination">
+      <div v-if="totalPages > 1" class="pagination">
         <button
           type="button"
           class="btn btn-outline btn-sm"
@@ -87,7 +98,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { fetchMyNotifications, markNotificationRead } from '../api/notifications'
 import { formatDateTime, formatNotificationType } from '../utils/format'
-import { refreshUnreadCount } from '../utils/notificationBadge'
+import { refreshUnreadCount, unreadCount } from '../utils/notificationBadge'
 
 const records = ref([])
 const page = ref(1)
@@ -96,9 +107,20 @@ const current = ref(1)
 const total = ref(0)
 const loading = ref(false)
 const markingId = ref(null)
+const markingAll = ref(false)
 const errorMessage = ref('')
+const feedbackMessage = ref('')
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / size.value)))
+const hasUnread = computed(() => records.value.some((item) => !item.isRead) || unreadCount.value > 0)
+
+function formatNotificationTitle(item) {
+  const raw = item?.title
+  if (raw && String(raw).trim()) {
+    return String(raw).trim()
+  }
+  return formatNotificationType(item?.type)
+}
 
 async function loadNotifications() {
   loading.value = true
@@ -118,8 +140,9 @@ async function loadNotifications() {
 }
 
 async function handleMarkRead(item) {
-  if (!item || item.isRead || markingId.value === item.id) return
+  if (!item || item.isRead || markingId.value === item.id || markingAll.value) return
   errorMessage.value = ''
+  feedbackMessage.value = ''
   markingId.value = item.id
   try {
     await markNotificationRead(item.id)
@@ -129,6 +152,48 @@ async function handleMarkRead(item) {
     errorMessage.value = err.message || '标记已读失败'
   } finally {
     markingId.value = null
+  }
+}
+
+async function handleMarkAllRead() {
+  if (markingAll.value || !hasUnread.value) return
+  errorMessage.value = ''
+  feedbackMessage.value = ''
+  markingAll.value = true
+  try {
+    const unreadInView = records.value.filter((item) => !item.isRead)
+    if (unreadInView.length > 0) {
+      await Promise.allSettled(unreadInView.map((item) => markNotificationRead(item.id)))
+      unreadInView.forEach((item) => {
+        item.isRead = true
+      })
+    }
+
+    let remaining = await refreshUnreadCount()
+    if (remaining > 0) {
+      let scanPage = 1
+      let maxScanPages = 1
+      while (scanPage <= maxScanPages && remaining > 0) {
+        const res = await fetchMyNotifications({ page: scanPage, size: 100 })
+        const list = Array.isArray(res?.records) ? res.records : []
+        const resTotal = Number(res?.total ?? 0)
+        maxScanPages = Math.min(20, Math.max(1, Math.ceil(resTotal / 100)))
+        const unreadBatch = list.filter((item) => !item.isRead)
+        if (unreadBatch.length > 0) {
+          await Promise.allSettled(unreadBatch.map((item) => markNotificationRead(item.id)))
+          remaining = await refreshUnreadCount()
+        }
+        if (list.length === 0) break
+        scanPage += 1
+      }
+    }
+
+    await loadNotifications()
+    feedbackMessage.value = '已将通知全部标为已读'
+  } catch (err) {
+    errorMessage.value = err.message || '全部标为已读失败'
+  } finally {
+    markingAll.value = false
   }
 }
 

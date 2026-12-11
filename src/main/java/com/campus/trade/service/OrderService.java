@@ -16,6 +16,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Map;
+import java.util.List;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -114,13 +117,21 @@ public class OrderService {
     public Page<TradeOrder> soldOrders(int page, int size) { return list(page, size, false); }
     private Page<TradeOrder> list(int page, int size, boolean buyer) {
         if (page < 1 || size < 1 || size > 100) throw ApiException.badRequest("Invalid page or size");
-        return orders.selectPage(new Page<>(page, size), new LambdaQueryWrapper<TradeOrder>()
+        Page<TradeOrder> result = orders.selectPage(new Page<>(page, size), new LambdaQueryWrapper<TradeOrder>()
                 .eq(buyer ? TradeOrder::getBuyerId : TradeOrder::getSellerId, CurrentUser.id()).orderByDesc(TradeOrder::getCreatedAt));
+        fillNicknames(result.getRecords()); return result;
     }
     public TradeOrder detail(long id) {
         TradeOrder order = orders.selectById(id); if (order == null) throw ApiException.notFound();
         long userId = CurrentUser.id(); if (!order.getBuyerId().equals(userId) && !order.getSellerId().equals(userId)) throw ApiException.forbidden();
-        return order;
+        fillNicknames(List.of(order)); return order;
+    }
+    private void fillNicknames(List<TradeOrder> records) {
+        if (records == null || records.isEmpty()) return;
+        List<Long> ids = records.stream().flatMap(o -> java.util.stream.Stream.of(o.getBuyerId(), o.getSellerId())).filter(java.util.Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return;
+        Map<Long, User> byId = users.selectBatchIds(ids).stream().collect(Collectors.toMap(User::getId, Function.identity()));
+        records.forEach(o -> { User buyer = byId.get(o.getBuyerId()), seller = byId.get(o.getSellerId()); if (buyer != null) o.setBuyerNickname(buyer.getNickname()); if (seller != null) o.setSellerNickname(seller.getNickname()); });
     }
     @Transactional
     public TradeOrder complete(long id) {

@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">发布闲置商品</h1>
-        <p class="page-subtitle">查看并管理我发布的全部闲置商品，支持改价与上下架</p>
+        <p class="page-subtitle">填写商品分类、价格与成色描述，快速发布闲置好物</p>
       </div>
     </div>
 
@@ -58,7 +58,7 @@
             type="number"
             step="0.01"
             min="0.01"
-            placeholder="0.01"
+            placeholder="例如：50.00"
             required
           />
         </div>

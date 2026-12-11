@@ -5,16 +5,22 @@
         <h1 class="page-title">求购广场</h1>
         <p class="page-subtitle">发布求购需求，或浏览全部正在进行的求购信息</p>
       </div>
-      <button type="button" class="btn btn-outline" :disabled="loading" @click="loadWantBuys">
-        刷新列表
-      </button>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <button type="button" class="btn btn-outline" :disabled="loading" @click="loadWantBuys">
+          刷新列表
+        </button>
+        <button type="button" class="btn btn-primary" @click="togglePublishForm">
+          {{ showPublishForm ? '收起发布' : '+ 发布求购' }}
+        </button>
+      </div>
     </div>
 
-    <article class="card" style="margin-bottom: 20px;">
+    <div v-if="feedbackMessage" class="alert alert-success">{{ feedbackMessage }}</div>
+
+    <article v-if="showPublishForm" class="card" style="margin-bottom: 20px;">
       <h2 style="font-size: 17px; margin: 0 0 14px;">发布求购</h2>
 
       <div v-if="formError" class="alert alert-error">{{ formError }}</div>
-      <div v-if="feedbackMessage" class="alert alert-success">{{ feedbackMessage }}</div>
 
       <form class="form-stack" @submit.prevent="handleCreate">
         <div class="form-field">
@@ -65,15 +71,23 @@
               type="number"
               step="0.01"
               min="0.01"
-              placeholder="0.01"
+              placeholder="例如：50.00"
               required
             />
           </div>
         </div>
 
-        <div>
+        <div style="display: flex; gap: 10px; flex-wrap: wrap;">
           <button type="submit" class="btn btn-primary" :disabled="submitting">
             {{ submitting ? '发布中...' : '发布求购' }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-outline"
+            :disabled="submitting"
+            @click="showPublishForm = false"
+          >
+            取消
           </button>
         </div>
       </form>
@@ -117,7 +131,10 @@
             <div class="record-main">
               <div class="record-info">
                 <div class="record-badges">
-                  <span class="badge badge-category">{{ item.category }}</span>
+                  <span class="badge badge-category" :style="getCategoryStyle(item.category)">
+                    <span class="category-icon" aria-hidden="true">{{ getCategoryMeta(item.category).icon }}</span>
+                    {{ item.category }}
+                  </span>
                   <span class="badge" :class="wantBuyStatusClass(item.status)">
                     {{ formatWantBuyStatus(item.status) }}
                   </span>
@@ -127,7 +144,7 @@
                 <div class="product-title">关键词：{{ item.keywords }}</div>
 
                 <div class="record-meta">
-                  <span class="price-text">预算 {{ formatPrice(item.budget) }}</span>
+                  <span class="budget-text">预算 {{ formatPrice(item.budget) }}</span>
                   <span class="stock-text">发布时间：{{ formatDateTime(item.createdAt) }}</span>
                 </div>
               </div>
@@ -135,7 +152,7 @@
           </article>
         </div>
 
-        <div class="pagination">
+        <div v-if="allTotalPages > 1" class="pagination">
           <button
             type="button"
             class="btn btn-outline btn-sm"
@@ -165,7 +182,8 @@
       <div v-if="myLoading" class="card empty-state">正在加载我的求购列表...</div>
 
       <div v-else-if="myItems.length === 0" class="card empty-state">
-        <p style="margin: 0;">暂无求购记录，可在上方表单发布一条求购信息</p>
+        <p style="margin: 0 0 12px;">暂无求购记录，点击按钮发布一条求购信息</p>
+        <button type="button" class="btn btn-primary" @click="openPublishForm">+ 发布求购</button>
       </div>
 
       <div v-else class="record-list">
@@ -173,7 +191,10 @@
           <div class="record-main">
             <div class="record-info">
               <div class="record-badges">
-                <span class="badge badge-category">{{ item.category }}</span>
+                <span class="badge badge-category" :style="getCategoryStyle(item.category)">
+                  <span class="category-icon" aria-hidden="true">{{ getCategoryMeta(item.category).icon }}</span>
+                  {{ item.category }}
+                </span>
                 <span class="badge" :class="wantBuyStatusClass(item.status)">
                   {{ formatWantBuyStatus(item.status) }}
                 </span>
@@ -183,7 +204,7 @@
               <div class="product-title">关键词：{{ item.keywords }}</div>
 
               <div class="record-meta">
-                <span class="price-text">预算 {{ formatPrice(item.budget) }}</span>
+                <span class="budget-text">预算 {{ formatPrice(item.budget) }}</span>
                 <span class="stock-text">发布时间：{{ formatDateTime(item.createdAt) }}</span>
               </div>
             </div>
@@ -194,7 +215,7 @@
                 type="button"
                 class="btn btn-warning btn-sm"
                 :disabled="closingId === item.id"
-                @click="handleClose(item)"
+                @click="requestClose(item)"
               >
                 {{ closingId === item.id ? '关闭中...' : '关闭求购' }}
               </button>
@@ -203,13 +224,25 @@
         </article>
       </div>
     </template>
+
+    <ConfirmDialog
+      :open="Boolean(pendingCloseItem)"
+      title="确认关闭求购"
+      :message="pendingCloseItem ? `确认关闭求购 #${pendingCloseItem.id}（关键词：${pendingCloseItem.keywords}）？关闭后将不再接收匹配提醒。` : ''"
+      confirm-text="确认关闭"
+      variant="warning"
+      :busy="Boolean(pendingCloseItem && closingId === pendingCloseItem.id)"
+      @confirm="confirmClose"
+      @cancel="pendingCloseItem = null"
+    />
   </section>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { closeWantBuy, createWantBuy, fetchMyWantBuys, fetchWantBuys } from '../api/wantBuys'
-import { PRESET_CATEGORIES } from '../utils/categories'
+import { PRESET_CATEGORIES, getCategoryMeta, getCategoryStyle } from '../utils/categories'
 import {
   formatDateTime,
   formatPrice,
@@ -237,10 +270,22 @@ const myItems = ref([])
 const myLoading = ref(false)
 const myError = ref('')
 
+const showPublishForm = ref(false)
 const submitting = ref(false)
 const closingId = ref(null)
+const pendingCloseItem = ref(null)
 const formError = ref('')
 const feedbackMessage = ref('')
+
+function togglePublishForm() {
+  formError.value = ''
+  showPublishForm.value = !showPublishForm.value
+}
+
+function openPublishForm() {
+  formError.value = ''
+  showPublishForm.value = true
+}
 
 const loading = computed(() => (activeTab.value === 'all' ? allLoading.value : myLoading.value))
 const allTotalPages = computed(() => Math.max(1, Math.ceil(allTotal.value / allSize.value)))
@@ -324,6 +369,7 @@ async function handleCreate() {
     })
     form.keywords = ''
     form.budget = ''
+    showPublishForm.value = false
     feedbackMessage.value = `求购 #${created?.id ?? ''} 发布成功`
     allPage.value = 1
     await Promise.all([loadAllWantBuys(), loadMyWantBuys()])
@@ -332,6 +378,17 @@ async function handleCreate() {
   } finally {
     submitting.value = false
   }
+}
+
+function requestClose(item) {
+  pendingCloseItem.value = item
+}
+
+async function confirmClose() {
+  const item = pendingCloseItem.value
+  if (!item) return
+  await handleClose(item)
+  pendingCloseItem.value = null
 }
 
 async function handleClose(item) {

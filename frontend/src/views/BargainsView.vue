@@ -60,11 +60,17 @@
             </div>
 
             <RouterLink :to="`/products/${bargain.productId}`" class="product-title">
-              {{ formatProductTitle(productTitleMap, bargain.productId) }}
+              {{ formatProductTitle(productDetailMap, bargain.productId) }}
             </RouterLink>
 
             <div class="record-meta">
               <span class="price-text">{{ formatPrice(bargain.offerPrice) }}</span>
+              <span
+                v-if="getProductOriginalPrice(productDetailMap, bargain.productId) != null"
+                class="original-price-text"
+              >
+                原价 {{ formatPrice(getProductOriginalPrice(productDetailMap, bargain.productId)) }}
+              </span>
               <span class="stock-text">出价时间：{{ formatDateTime(bargain.createdAt) }}</span>
               <span v-if="bargain.status === 'ACCEPTED' && bargain.orderId" class="related-order">
                 关联订单：#{{ bargain.orderId }}
@@ -88,7 +94,7 @@
                 type="button"
                 class="btn btn-success btn-sm"
                 :disabled="busyBargainId === bargain.id"
-                @click="handleAccept(bargain)"
+                @click="requestAction('accept', bargain)"
               >
                 {{ busyBargainId === bargain.id ? '处理中...' : '接受议价' }}
               </button>
@@ -96,7 +102,7 @@
                 type="button"
                 class="btn btn-danger btn-sm"
                 :disabled="busyBargainId === bargain.id"
-                @click="handleReject(bargain)"
+                @click="requestAction('reject', bargain)"
               >
                 {{ busyBargainId === bargain.id ? '处理中...' : '拒绝议价' }}
               </button>
@@ -105,12 +111,24 @@
         </div>
       </article>
     </div>
+
+    <ConfirmDialog
+      :open="Boolean(pendingConfirm)"
+      :title="pendingConfirm?.action === 'accept' ? '确认接受议价' : '确认拒绝议价'"
+      :message="confirmMessage"
+      :confirm-text="pendingConfirm?.action === 'accept' ? '确认接受' : '确认拒绝'"
+      :variant="pendingConfirm?.action === 'accept' ? 'success' : 'danger'"
+      :busy="Boolean(pendingConfirm && busyBargainId === pendingConfirm.bargain.id)"
+      @confirm="confirmAction"
+      @cancel="pendingConfirm = null"
+    />
   </section>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import {
   acceptBargain,
   fetchReceivedBargains,
@@ -123,7 +141,11 @@ import {
   formatDateTime,
   formatPrice
 } from '../utils/format'
-import { formatProductTitle, resolveProductTitles } from '../utils/productLookup'
+import {
+  formatProductTitle,
+  getProductOriginalPrice,
+  resolveProductDetails
+} from '../utils/productLookup'
 import { getUser } from '../utils/storage'
 
 const route = useRoute()
@@ -132,11 +154,22 @@ const currentUserId = computed(() => currentUser?.userId ?? currentUser?.id ?? n
 
 const activeTab = ref(route.query.tab === 'received' ? 'received' : 'sent')
 const items = ref([])
-const productTitleMap = ref({})
+const productDetailMap = ref({})
 const loading = ref(false)
 const busyBargainId = ref(null)
+const pendingConfirm = ref(null)
 const errorMessage = ref('')
 const feedbackMessage = ref('')
+
+const confirmMessage = computed(() => {
+  if (!pendingConfirm.value) return ''
+  const { action, bargain } = pendingConfirm.value
+  const title = formatProductTitle(productDetailMap.value, bargain.productId)
+  if (action === 'accept') {
+    return `确认接受买家对「${title}」提出的 ${formatPrice(bargain.offerPrice)} 议价？接受后将自动生成交易订单。`
+  }
+  return `确认拒绝买家对「${title}」提出的 ${formatPrice(bargain.offerPrice)} 议价？`
+})
 
 function canHandle(bargain) {
   return (
@@ -154,7 +187,7 @@ async function loadBargains() {
     const data = await fetcher()
     const list = Array.isArray(data) ? data : []
     items.value = list
-    productTitleMap.value = await resolveProductTitles(list, productTitleMap.value)
+    productDetailMap.value = await resolveProductDetails(list, productDetailMap.value)
   } catch (err) {
     errorMessage.value = err.message || '加载议价列表失败'
   } finally {
@@ -168,6 +201,21 @@ function switchTab(tab) {
   feedbackMessage.value = ''
   errorMessage.value = ''
   loadBargains()
+}
+
+function requestAction(action, bargain) {
+  pendingConfirm.value = { action, bargain }
+}
+
+async function confirmAction() {
+  if (!pendingConfirm.value) return
+  const { action, bargain } = pendingConfirm.value
+  if (action === 'accept') {
+    await handleAccept(bargain)
+  } else {
+    await handleReject(bargain)
+  }
+  pendingConfirm.value = null
 }
 
 async function handleAccept(bargain) {
