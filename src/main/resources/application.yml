@@ -16,6 +16,8 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USERNAME:guest}
     password: ${RABBITMQ_PASSWORD:guest}
+    publisher-confirm-type: correlated
+    publisher-returns: true
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
@@ -23,6 +25,10 @@ mybatis-plus:
     db-config:
       id-type: auto
 app:
+  messaging:
+    enabled: true
+  order:
+    timeout-minutes: ${ORDER_TIMEOUT_MINUTES:15}
   demo-seed:
     enabled: ${DEMO_SEED_ENABLED:true}
   jwt:

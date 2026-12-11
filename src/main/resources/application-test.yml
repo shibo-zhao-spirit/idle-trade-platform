@@ -17,5 +17,7 @@ mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
 app:
+  messaging:
+    enabled: false
   demo-seed:
     enabled: false

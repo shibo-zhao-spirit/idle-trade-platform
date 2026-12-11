@@ -150,6 +150,7 @@ mvn spring-boot:run
 | `RABBITMQ_PASSWORD` | `guest` | RabbitMQ 密码 |
 | `JWT_SECRET` | 本地示例密钥 | JWT HMAC 密钥，至少 32 字节；部署时替换 |
 | `JWT_TTL_SECONDS` | `86400` | JWT 有效期秒数 |
+| `ORDER_TIMEOUT_MINUTES` | `15` | 待支付订单超时关单分钟数；可临时设为 `1` 分钟复测超时关单 |
 | `MYSQL_ROOT_PASSWORD` | `change_root_me` | 仅 Compose MySQL root 初始化密码，不由应用读取 |
 
 `.env` 不提交到版本库。手动运行时 Spring Boot 默认读取的不是 `.env` 文件本身；请将变量导出到进程环境或由启动工具加载。

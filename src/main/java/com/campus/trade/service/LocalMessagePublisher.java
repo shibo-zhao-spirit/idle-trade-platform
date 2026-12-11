@@ -10,9 +10,12 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Service
 public class LocalMessagePublisher {
+    private static final Logger log = LoggerFactory.getLogger(LocalMessagePublisher.class);
     private final LocalMessageMapper messages;
     private final ObjectProvider<RabbitTemplate> rabbitProvider;
     private final ObjectMapper json;
@@ -36,7 +39,10 @@ public class LocalMessagePublisher {
                 org.springframework.amqp.rabbit.connection.CorrelationData.Confirm confirm = correlation.getFuture().get(5, java.util.concurrent.TimeUnit.SECONDS);
                 if (!confirm.isAck()) throw new IllegalStateException("RabbitMQ rejected message: " + confirm.getReason());
                 messages.markSent(message.getId());
-            } catch (Exception e) { messages.incrementRetry(message.getId()); }
+            } catch (Exception e) {
+                log.error("Failed to publish local message: messageId={}", message.getId(), e);
+                messages.incrementRetry(message.getId());
+            }
         }
     }
 }
