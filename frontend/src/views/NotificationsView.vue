@@ -35,8 +35,11 @@
           v-for="item in records"
           :key="item.id"
           class="card record-item notification-item"
-          :class="{ 'notification-unread': !item.isRead }"
-          @click="handleMarkRead(item)"
+          :class="{
+            'notification-unread': !item.isRead,
+            'is-clickable': !item.isRead || getRelatedRoute(item)
+          }"
+          @click="handleOpen(item)"
         >
           <div class="record-main">
             <div class="record-info">
@@ -56,10 +59,19 @@
 
             <div class="record-actions">
               <button
+                v-if="getRelatedRoute(item)"
+                type="button"
+                class="btn btn-outline btn-sm"
+                :disabled="markingId === item.id || (markingAll && !item.isRead)"
+                @click.stop="handleOpen(item)"
+              >
+                {{ RELATED_LABELS[item.relatedType] }}
+              </button>
+              <button
                 v-if="!item.isRead"
                 type="button"
                 class="btn btn-outline btn-sm"
-                :disabled="markingId === item.id"
+                :disabled="markingId === item.id || markingAll"
                 @click.stop="handleMarkRead(item)"
               >
                 {{ markingId === item.id ? '处理中...' : '标记已读' }}
@@ -96,9 +108,15 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { fetchMyNotifications, markNotificationRead } from '../api/notifications'
 import { formatDateTime, formatNotificationType } from '../utils/format'
 import { refreshUnreadCount, unreadCount } from '../utils/notificationBadge'
+
+const RELATED_LABELS = { PRODUCT: '查看商品', ORDER: '查看订单', BARGAIN: '查看议价' }
+const RELATED_LIST_PATHS = { ORDER: '/orders', BARGAIN: '/bargains' }
+
+const router = useRouter()
 
 const records = ref([])
 const page = ref(1)
@@ -122,6 +140,17 @@ function formatNotificationTitle(item) {
   return formatNotificationType(item?.type)
 }
 
+function getRelatedRoute(item) {
+  const { relatedType, relatedId } = item || {}
+  const hasId = relatedId !== null && relatedId !== undefined
+  if (relatedType === 'PRODUCT') {
+    return hasId ? { path: `/products/${relatedId}` } : null
+  }
+  const path = RELATED_LIST_PATHS[relatedType]
+  if (!path) return null
+  return { path, query: hasId ? { highlight: String(relatedId) } : undefined }
+}
+
 async function loadNotifications() {
   loading.value = true
   errorMessage.value = ''
@@ -139,8 +168,11 @@ async function loadNotifications() {
   }
 }
 
+// 返回值表示该通知是否已为已读，用于决定能否继续跳转
 async function handleMarkRead(item) {
-  if (!item || item.isRead || markingId.value === item.id || markingAll.value) return
+  if (!item) return false
+  if (item.isRead) return true
+  if (markingId.value === item.id || markingAll.value) return false
   errorMessage.value = ''
   feedbackMessage.value = ''
   markingId.value = item.id
@@ -153,6 +185,13 @@ async function handleMarkRead(item) {
   } finally {
     markingId.value = null
   }
+  return Boolean(item.isRead)
+}
+
+async function handleOpen(item) {
+  const target = getRelatedRoute(item)
+  const isRead = await handleMarkRead(item)
+  if (isRead && target) router.push(target)
 }
 
 async function handleMarkAllRead() {

@@ -1,6 +1,10 @@
 server:
   port: ${SERVER_PORT:8080}
 spring:
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3306/campus_trade?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC}
     username: ${DB_USERNAME:campus_dev}
@@ -25,6 +29,8 @@ mybatis-plus:
     db-config:
       id-type: auto
 app:
+  upload:
+    dir: ${UPLOAD_DIR:./uploads}
   messaging:
     enabled: true
   order:

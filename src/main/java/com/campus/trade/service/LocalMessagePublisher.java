@@ -2,6 +2,7 @@ package com.campus.trade.service;
 
 import com.campus.trade.config.OrderMessagingConfig;
 import com.campus.trade.entity.LocalMessage;
+import com.campus.trade.entity.NotificationEvent;
 import com.campus.trade.mapper.LocalMessageMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
@@ -31,13 +32,21 @@ public class LocalMessagePublisher {
         for (LocalMessage message : messages.pending(100)) {
             try {
                 Map<?, ?> body = json.readValue(message.getMessageBody(), Map.class);
-                long orderId = ((Number) body.get("orderId")).longValue();
                 org.springframework.amqp.rabbit.connection.CorrelationData correlation = new org.springframework.amqp.rabbit.connection.CorrelationData("local-message-" + message.getId());
-                rabbit.convertAndSend("", OrderMessagingConfig.DELAY_QUEUE, Map.of("orderId", orderId), m -> {
-                    m.getMessageProperties().setExpiration(Duration.ofMinutes(timeoutMinutes).toMillis() + ""); return m;
-                }, correlation);
+                if ("ORDER_TIMEOUT".equals(message.getBusinessType())) {
+                    long orderId = ((Number) body.get("orderId")).longValue();
+                    rabbit.convertAndSend("", OrderMessagingConfig.DELAY_QUEUE, Map.of("orderId", orderId), m -> {
+                        m.getMessageProperties().setExpiration(Duration.ofMinutes(timeoutMinutes).toMillis() + ""); return m;
+                    }, correlation);
+                } else if ("NOTIFICATION".equals(message.getBusinessType())) {
+                    NotificationEvent event = json.readValue(message.getMessageBody(), NotificationEvent.class);
+                    rabbit.convertAndSend("", OrderMessagingConfig.NOTIFICATION_QUEUE, event, m -> m, correlation);
+                } else {
+                    throw new IllegalArgumentException("Unsupported local message businessType: " + message.getBusinessType());
+                }
                 org.springframework.amqp.rabbit.connection.CorrelationData.Confirm confirm = correlation.getFuture().get(5, java.util.concurrent.TimeUnit.SECONDS);
                 if (!confirm.isAck()) throw new IllegalStateException("RabbitMQ rejected message: " + confirm.getReason());
+                if (correlation.getReturned() != null) throw new IllegalStateException("RabbitMQ returned unroutable message: " + correlation.getReturned().getReplyText());
                 messages.markSent(message.getId());
             } catch (Exception e) {
                 log.error("Failed to publish local message: messageId={}", message.getId(), e);

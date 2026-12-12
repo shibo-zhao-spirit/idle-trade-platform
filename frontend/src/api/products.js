@@ -1,11 +1,14 @@
 import { request } from './http'
 
-export function fetchProducts({ page = 1, size = 20, category = '' } = {}) {
+export function fetchProducts({ page = 1, size = 20, category = '', keyword = '' } = {}) {
   const params = new URLSearchParams()
   params.set('page', String(page))
   params.set('size', String(size))
   if (category && category.trim()) {
     params.set('category', category.trim())
+  }
+  if (keyword && keyword.trim()) {
+    params.set('keyword', keyword.trim())
   }
   return request(`/products?${params.toString()}`)
 }

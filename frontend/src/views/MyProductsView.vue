@@ -30,25 +30,40 @@
       <div class="my-product-list">
         <article v-for="product in records" :key="product.id" class="card my-product-item">
           <div class="my-product-main">
-            <div style="flex: 1; min-width: 220px;">
-              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
-                <span class="badge badge-category" :style="getCategoryStyle(product.category)">
-                  <span class="category-icon" aria-hidden="true">{{ getCategoryMeta(product.category).icon }}</span>
-                  {{ product.category }}
+            <div class="product-row">
+              <div class="product-media product-media--thumb" :style="getCategoryStyle(product.category)">
+                <img
+                  v-if="product.imageUrl && !brokenImages.has(product.imageUrl)"
+                  :src="product.imageUrl"
+                  :alt="product.title"
+                  loading="lazy"
+                  @error="brokenImages.add(product.imageUrl)"
+                />
+                <span v-else class="product-media-placeholder" aria-hidden="true">
+                  {{ getCategoryMeta(product.category).icon }}
                 </span>
-                <span class="badge" :class="statusClass(product.status)">
-                  {{ formatStatus(product.status) }}
-                </span>
-                <span class="stock-text">库存 {{ product.stock }}</span>
               </div>
 
-              <RouterLink :to="`/products/${product.id}`" class="product-title">
-                {{ product.title }}
-              </RouterLink>
+              <div class="product-row-info">
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
+                  <span class="badge badge-category" :style="getCategoryStyle(product.category)">
+                    <span class="category-icon" aria-hidden="true">{{ getCategoryMeta(product.category).icon }}</span>
+                    {{ product.category }}
+                  </span>
+                  <span class="badge" :class="statusClass(product.status)">
+                    {{ formatStatus(product.status) }}
+                  </span>
+                  <span class="stock-text">库存 {{ product.stock }}</span>
+                </div>
 
-              <div style="margin-top: 6px; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;">
-                <span class="price-text">{{ formatPrice(product.price) }}</span>
-                <span class="stock-text">更新于 {{ formatDateTime(product.updatedAt) }}</span>
+                <RouterLink :to="`/products/${product.id}`" class="product-title">
+                  {{ product.title }}
+                </RouterLink>
+
+                <div style="margin-top: 6px; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;">
+                  <span class="price-text">{{ formatPrice(product.price) }}</span>
+                  <span class="stock-text">更新于 {{ formatDateTime(product.updatedAt) }}</span>
+                </div>
               </div>
             </div>
 
@@ -150,7 +165,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { fetchMyProducts, updateProduct, updateProductStatus } from '../api/products'
@@ -171,6 +186,7 @@ const editingPrice = ref('')
 const errorMessage = ref('')
 const feedbackMessage = ref('')
 const pendingOffShelf = ref(null)
+const brokenImages = reactive(new Set())
 
 const createdId = computed(() => (typeof route.query.created === 'string' ? route.query.created : ''))
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / size.value)))
@@ -178,6 +194,7 @@ const totalPages = computed(() => Math.max(1, Math.ceil(total.value / size.value
 async function loadMyProducts() {
   loading.value = true
   errorMessage.value = ''
+  brokenImages.clear()
   try {
     const data = await fetchMyProducts({ page: page.value, size: size.value })
     records.value = Array.isArray(data?.records) ? data.records : []
@@ -225,7 +242,8 @@ async function submitPriceUpdate(product) {
       title: product.title,
       description: product.description,
       price: Number(nextPrice.toFixed(2)),
-      stock: product.stock
+      stock: product.stock,
+      imageUrl: product.imageUrl ?? null // 保留原图，避免改价时被清空
     })
     const index = records.value.findIndex((item) => item.id === product.id)
     if (index !== -1) records.value[index] = updated

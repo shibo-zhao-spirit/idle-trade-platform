@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS product (
   price DECIMAL(12,2) NOT NULL,
   stock INT NOT NULL DEFAULT 1,
   status VARCHAR(20) NOT NULL DEFAULT 'ON_SALE' COMMENT 'ON_SALE/OFF_SHELF/SOLD_OUT',
+  image_url VARCHAR(255),
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   KEY idx_product_seller (seller_id), KEY idx_product_category_status (category,status), KEY idx_product_created (created_at)
@@ -84,13 +85,16 @@ CREATE TABLE IF NOT EXISTS review (
 
 CREATE TABLE IF NOT EXISTS notification (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  event_id VARCHAR(36),
   user_id BIGINT NOT NULL,
   type VARCHAR(50) NOT NULL,
   title VARCHAR(150) NOT NULL,
   content VARCHAR(2000) NOT NULL,
   is_read BOOLEAN NOT NULL DEFAULT FALSE,
+  related_type VARCHAR(20),
+  related_id BIGINT,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  KEY idx_notification_user_read_created (user_id,is_read,created_at)
+  UNIQUE KEY uk_notification_event_id (event_id), KEY idx_notification_user_read_created (user_id,is_read,created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS local_message (

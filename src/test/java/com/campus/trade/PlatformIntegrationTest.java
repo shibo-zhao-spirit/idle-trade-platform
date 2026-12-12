@@ -24,7 +24,7 @@ class PlatformIntegrationTest {
         mvc.perform(post("/api/want-buys").header("Authorization","Bearer "+seeker.token()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(Map.of("category","数码","keywords","Phone","budget",40)))).andExpect(status().isOk());
         Product p=createProduct(seller,1); org.junit.jupiter.api.Assertions.assertEquals(1,notifications.selectCount(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Notification>().eq(Notification::getUserId,seeker.userId()).eq(Notification::getType,"WANT_BUY_MATCH")));
         mvc.perform(post("/api/favorites/"+p.getId()).header("Authorization","Bearer "+favoriteUser.token())).andExpect(status().isOk());
-        ProductRequest cheaper=new ProductRequest("生活用品","Desk lamp","Used desk lamp",new BigDecimal("30.00"),1);
+        ProductRequest cheaper=new ProductRequest("生活用品","Desk lamp","Used desk lamp",new BigDecimal("30.00"),1,null);
         mvc.perform(put("/api/products/"+p.getId()).header("Authorization","Bearer "+seller.token()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(cheaper))).andExpect(status().isOk());
         org.junit.jupiter.api.Assertions.assertEquals(1,notifications.selectCount(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Notification>().eq(Notification::getUserId,favoriteUser.userId()).eq(Notification::getType,"PRODUCT_PRICE_DROP")));
     }
@@ -132,6 +132,48 @@ class PlatformIntegrationTest {
         mvc.perform(get("/api/bargains/sent").header("Authorization","Bearer "+buyer.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data[0].buyerNickname").value("nickname-buyer")).andExpect(jsonPath("$.data[0].sellerNickname").value("nickname-seller"));
         mvc.perform(get("/api/bargains/received").header("Authorization","Bearer "+seller.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data[0].id").value(bargain)).andExpect(jsonPath("$.data[0].buyerNickname").value("nickname-buyer")).andExpect(jsonPath("$.data[0].sellerNickname").value("nickname-seller"));
     }
+    @Test void keywordSearchMatchesTitleDescriptionCategoryAndEscapesWildcards() throws Exception {
+        AuthResponse seller=register("search-seller"), buyer=register("search-buyer");
+        Product title=new Product();title.setSellerId(seller.userId());title.setCategory("书籍");title.setTitle("Java 入门");title.setDescription("编程教材");title.setPrice(new BigDecimal("12.00"));title.setStock(1);title.setStatus("ON_SALE");products.insert(title);
+        Product desc=new Product();desc.setSellerId(seller.userId());desc.setCategory("数码");desc.setTitle("便携设备");desc.setDescription("含百分号 % 标记的文本");desc.setPrice(new BigDecimal("15.00"));desc.setStock(1);desc.setStatus("ON_SALE");products.insert(desc);
+        mvc.perform(get("/api/products?keyword=Java").header("Authorization","Bearer "+buyer.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data.records.length()").value(1)).andExpect(jsonPath("$.data.records[0].id").value(title.getId()));
+        mvc.perform(get("/api/products?keyword=教材").header("Authorization","Bearer "+buyer.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data.records.length()").value(1));
+        mvc.perform(get("/api/products?keyword=Java&category=书籍").header("Authorization","Bearer "+buyer.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data.records.length()").value(1));
+        mvc.perform(get("/api/products?keyword=Java&category=数码").header("Authorization","Bearer "+buyer.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data.records.length()").value(0));
+        mvc.perform(get("/api/products").queryParam("keyword","%").header("Authorization","Bearer "+buyer.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data.records.length()").value(1)).andExpect(jsonPath("$.data.records[0].id").value(desc.getId()));
+        mvc.perform(get("/api/products?keyword="+"a".repeat(51)).header("Authorization","Bearer "+buyer.token())).andExpect(status().isBadRequest());
+    }
+
+    @Test void lifecycleNotificationsHaveRelationsAndRespectOwnership() throws Exception {
+        AuthResponse seller=register("notice-lifecycle-seller"), buyer=register("notice-lifecycle-buyer"), stranger=register("notice-lifecycle-stranger");
+        Product p=createProduct(seller,5);
+        long bargain=createBargain(buyer,p,new BigDecimal("20.00"));
+        assertNotice(seller.userId(),"BARGAIN_OFFER","BARGAIN",bargain,1);
+        mvc.perform(post("/api/bargains/"+bargain+"/accept").header("Authorization","Bearer "+seller.token())).andExpect(status().isOk());
+        Bargain accepted=bargains.selectById(bargain);
+        assertNotice(buyer.userId(),"BARGAIN_ACCEPTED","ORDER",accepted.getOrderId(),1);
+        org.junit.jupiter.api.Assertions.assertEquals(0,notifications.selectCount(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Notification>().eq(Notification::getUserId,buyer.userId()).eq(Notification::getType,"ORDER_CREATED")));
+
+        long rejected=createBargain(register("notice-lifecycle-buyer2"),p,new BigDecimal("21.00")); long buyer2=bargains.selectById(rejected).getBuyerId();
+        mvc.perform(post("/api/bargains/"+rejected+"/reject").header("Authorization","Bearer "+seller.token())).andExpect(status().isOk());
+        assertNotice(buyer2,"BARGAIN_REJECTED","BARGAIN",rejected,1);
+
+        Product direct=createProduct(seller,3);long directId=createOrder(buyer,direct);assertNotice(seller.userId(),"ORDER_CREATED","ORDER",directId,1);
+        CurrentUser.set(buyer.userId());try{orderService.payCallback(directId,"notice-pay",new BigDecimal("35.00"));orderService.payCallback(directId,"notice-pay",new BigDecimal("35.00"));}finally{CurrentUser.clear();}
+        assertNotice(seller.userId(),"ORDER_PAID","ORDER",directId,1);assertNotice(buyer.userId(),"ORDER_PAID","ORDER",directId,1);
+
+        Product cancelProduct=createProduct(seller,1);long cancelId=createOrder(buyer,cancelProduct);CurrentUser.set(buyer.userId());try{orderService.cancel(cancelId);}finally{CurrentUser.clear();}assertNotice(seller.userId(),"ORDER_CANCELLED","ORDER",cancelId,1);
+        Product timeoutProduct=createProduct(seller,1);long timeoutId=createOrder(buyer,timeoutProduct);org.junit.jupiter.api.Assertions.assertTrue(orderService.closeTimedOut(timeoutId));org.junit.jupiter.api.Assertions.assertFalse(orderService.closeTimedOut(timeoutId));assertNotice(seller.userId(),"ORDER_TIMEOUT_CLOSED","ORDER",timeoutId,1);assertNotice(buyer.userId(),"ORDER_TIMEOUT_CLOSED","ORDER",timeoutId,1);
+
+        Product completeProduct=createProduct(seller,1);long completeId=createOrder(buyer,completeProduct);CurrentUser.set(buyer.userId());try{orderService.payCallback(completeId,"notice-complete-pay",new BigDecimal("35.00"));orderService.complete(completeId);}finally{CurrentUser.clear();}assertNotice(seller.userId(),"ORDER_COMPLETED","ORDER",completeId,1);
+        mvc.perform(post("/api/orders/"+completeId+"/reviews").header("Authorization","Bearer "+buyer.token()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(Map.of("score",5,"content","很好")))).andExpect(status().isOk());assertNotice(seller.userId(),"REVIEW_RECEIVED","ORDER",completeId,1);
+
+        Notification owned=notifications.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Notification>().eq(Notification::getUserId,seller.userId()).eq(Notification::getType,"BARGAIN_OFFER").eq(Notification::getRelatedId,bargain));
+        mvc.perform(get("/api/notifications/mine").header("Authorization","Bearer "+stranger.token())).andExpect(status().isOk()).andExpect(jsonPath("$.data.records[*].id",not(hasItem(owned.getId().intValue()))));
+        mvc.perform(post("/api/notifications/"+owned.getId()+"/read").header("Authorization","Bearer "+stranger.token())).andExpect(status().isForbidden());
+    }
+
+    private void assertNotice(long userId,String type,String relatedType,long relatedId,long expectedCount){var q=new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Notification>().eq(Notification::getUserId,userId).eq(Notification::getType,type).eq(Notification::getRelatedId,relatedId);org.junit.jupiter.api.Assertions.assertEquals(expectedCount,notifications.selectCount(q));Notification n=notifications.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Notification>().eq(Notification::getUserId,userId).eq(Notification::getType,type).eq(Notification::getRelatedId,relatedId));org.junit.jupiter.api.Assertions.assertEquals(relatedType,n.getRelatedType());org.junit.jupiter.api.Assertions.assertEquals(relatedId,n.getRelatedId());}
     @Test void wantBuyListExcludesClosedRequests() throws Exception {
         AuthResponse buyer=register("want-list-buyer");
         String body=mvc.perform(post("/api/want-buys").header("Authorization","Bearer "+buyer.token()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(Map.of("category","生活用品","keywords","desk","budget",40)))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
@@ -145,10 +187,10 @@ class PlatformIntegrationTest {
         mvc.perform(get("/api/orders/"+id).header("Authorization","Bearer "+intruder.token())).andExpect(status().isForbidden());
     }
     private boolean tryOrder(AuthResponse buyer,long productId,CountDownLatch ready,CountDownLatch start){ready.countDown();try{start.await();CurrentUser.set(buyer.userId());orderService.create(productId);return true;}catch(RuntimeException expected){return false;}catch(InterruptedException e){Thread.currentThread().interrupt();return false;}finally{CurrentUser.clear();}}
-    private Product createProduct(AuthResponse seller,int stock)throws Exception {ProductRequest request=new ProductRequest("生活用品","Desk lamp","Used desk lamp",new BigDecimal("35.00"),stock);String body=mvc.perform(post("/api/products").header("Authorization","Bearer "+seller.token()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(request))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();return json.readValue(json.readTree(body).path("data").toString(),Product.class);}
+    private Product createProduct(AuthResponse seller,int stock)throws Exception {ProductRequest request=new ProductRequest("生活用品","Desk lamp","Used desk lamp",new BigDecimal("35.00"),stock,null);String body=mvc.perform(post("/api/products").header("Authorization","Bearer "+seller.token()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(request))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();return json.readValue(json.readTree(body).path("data").toString(),Product.class);}
     private long createOrder(AuthResponse buyer,Product product)throws Exception {String body=mvc.perform(post("/api/orders").header("Authorization","Bearer "+buyer.token()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(Map.of("productId",product.getId())))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();return json.readTree(body).path("data").path("id").asLong();}
     private long createBargain(AuthResponse buyer,Product product,BigDecimal price)throws Exception {String body=mvc.perform(post("/api/bargains").header("Authorization","Bearer "+buyer.token()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(Map.of("productId",product.getId(),"offerPrice",price)))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();return json.readTree(body).path("data").path("id").asLong();}
     private AuthResponse register(String username) throws Exception {String body=mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(Map.of("username",username,"password","secret-pass-1","nickname",username))))
             .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();return json.readValue(json.readTree(body).path("data").toString(),AuthResponse.class);}
-    private ProductRequest productRequest(){return new ProductRequest("生活用品","Desk lamp","Used desk lamp",new BigDecimal("35.00"),2);}
+    private ProductRequest productRequest(){return new ProductRequest("生活用品","Desk lamp","Used desk lamp",new BigDecimal("35.00"),2,null);}
 }

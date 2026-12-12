@@ -14,6 +14,18 @@
     <article v-else-if="product" class="card">
       <div class="detail-layout">
         <div class="detail-main">
+          <div class="product-media product-media--detail" :style="getCategoryStyle(product.category)">
+            <img
+              v-if="product.imageUrl && !imageBroken"
+              :src="product.imageUrl"
+              :alt="product.title"
+              @error="imageBroken = true"
+            />
+            <span v-else class="product-media-placeholder" aria-hidden="true">
+              {{ getCategoryMeta(product.category).icon }}
+            </span>
+          </div>
+
           <div class="detail-header">
             <div>
               <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap;">
@@ -165,6 +177,7 @@ import { getUser } from '../utils/storage'
 const route = useRoute()
 const router = useRouter()
 const product = ref(null)
+const imageBroken = ref(false)
 const loading = ref(false)
 const errorMessage = ref('')
 const actionError = ref('')
@@ -236,6 +249,7 @@ async function loadDetail(id) {
   offerPrice.value = ''
   isFavorited.value = false
   product.value = null
+  imageBroken.value = false
   try {
     const detail = await fetchProductDetail(id)
     product.value = detail

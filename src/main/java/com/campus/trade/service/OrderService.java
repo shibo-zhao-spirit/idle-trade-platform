@@ -30,14 +30,15 @@ public class OrderService {
     private final TradeOrderMapper orders;
     private final LocalMessageMapper messages;
     private final ProductService productService;
+    private final NotificationService notifications;
     private final ObjectMapper json;
     private final long timeoutMinutes;
 
     public OrderService(ProductMapper products, UserMapper users, TradeOrderMapper orders, LocalMessageMapper messages,
-                        ProductService productService, ObjectMapper json,
+                        ProductService productService, NotificationService notifications, ObjectMapper json,
                         @Value("${app.order.timeout-minutes:15}") long timeoutMinutes) {
         this.products = products; this.users = users; this.orders = orders; this.messages = messages;
-        this.productService = productService; this.json = json; this.timeoutMinutes = timeoutMinutes;
+        this.productService = productService; this.notifications = notifications; this.json = json; this.timeoutMinutes = timeoutMinutes;
     }
 
     @Transactional
@@ -49,6 +50,15 @@ public class OrderService {
 
     @Transactional
     public TradeOrder create(long productId, BigDecimal agreedPrice, long buyerId) {
+        return create(productId, agreedPrice, buyerId, true);
+    }
+
+    @Transactional
+    public TradeOrder createFromBargain(long productId, BigDecimal agreedPrice, long buyerId) {
+        return create(productId, agreedPrice, buyerId, false);
+    }
+
+    private TradeOrder create(long productId, BigDecimal agreedPrice, long buyerId, boolean notifySeller) {
         if (agreedPrice != null && agreedPrice.signum() <= 0) throw ApiException.badRequest("Deal price must be positive");
         User buyer = users.selectById(buyerId);
         if (buyer == null) throw ApiException.notFound();
@@ -67,6 +77,7 @@ public class OrderService {
         catch (Exception e) { throw new IllegalStateException("Cannot serialize order timeout message", e); }
         message.setStatus("PENDING"); message.setRetryCount(0); messages.insert(message);
         productService.invalidate(productId);
+        if (notifySeller && buyerId != product.getSellerId()) notifications.add(product.getSellerId(), "ORDER_CREATED", "收到新订单", product.getTitle()+"，金额 "+order.getDealPrice()+"，订单号 "+order.getId(), "ORDER", order.getId());
         return order;
     }
 
@@ -91,6 +102,10 @@ public class OrderService {
             }
             throw ApiException.badRequest("Order is no longer awaiting payment");
         }
+        Product product = products.selectById(order.getProductId());
+        String item = product == null ? "订单号 "+orderId : product.getTitle()+"，订单号 "+orderId;
+        notifications.add(order.getSellerId(), "ORDER_PAID", "订单已支付", item+"，金额 "+order.getDealPrice(), "ORDER", orderId);
+        notifications.add(order.getBuyerId(), "ORDER_PAID", "支付成功", item+"，金额 "+order.getDealPrice(), "ORDER", orderId);
     }
 
     @Transactional
@@ -98,6 +113,7 @@ public class OrderService {
         TradeOrder order = orders.selectById(orderId);
         if (order == null || orders.cancelPending(orderId) == 0) return false;
         products.releaseOne(order.getProductId()); productService.invalidate(order.getProductId());
+        notifyOrderParties(order, "ORDER_TIMEOUT_CLOSED", "订单超时关闭", "已超时关闭，金额 "+order.getDealPrice());
         return true;
     }
 
@@ -110,6 +126,8 @@ public class OrderService {
         if (orders.cancelPending(orderId) == 0) throw ApiException.badRequest("Order is no longer awaiting payment");
         products.releaseOne(order.getProductId());
         productService.invalidate(order.getProductId());
+        Product product=products.selectById(order.getProductId());
+        notifications.add(order.getSellerId(), "ORDER_CANCELLED", "买家取消订单", orderItem(product,order)+"，金额 "+order.getDealPrice(), "ORDER", orderId);
         return orders.selectById(orderId);
     }
 
@@ -138,6 +156,11 @@ public class OrderService {
         TradeOrder order = orders.selectById(id); if (order == null) throw ApiException.notFound();
         if (!order.getBuyerId().equals(CurrentUser.id())) throw ApiException.forbidden();
         if (orders.completePaid(id) == 0) throw ApiException.badRequest("Only paid orders can be completed");
+        Product product=products.selectById(order.getProductId());
+        notifications.add(order.getSellerId(), "ORDER_COMPLETED", "订单已完成，待评价", orderItem(product,order)+"，金额 "+order.getDealPrice(), "ORDER", id);
         return orders.selectById(id);
     }
+
+    private void notifyOrderParties(TradeOrder order,String type,String title,String detail){Product product=products.selectById(order.getProductId());String content=orderItem(product,order)+"，"+detail;notifications.add(order.getBuyerId(),type,title,content,"ORDER",order.getId());if(!order.getSellerId().equals(order.getBuyerId()))notifications.add(order.getSellerId(),type,title,content,"ORDER",order.getId());}
+    private String orderItem(Product product,TradeOrder order){return (product==null?"订单号 "+order.getId():product.getTitle()+"，订单号 "+order.getId());}
 }

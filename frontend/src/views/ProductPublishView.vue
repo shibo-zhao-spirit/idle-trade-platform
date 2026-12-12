@@ -90,9 +90,52 @@
         />
       </div>
 
+      <div class="form-field">
+        <span class="form-label">商品图片（选填）</span>
+        <div class="image-upload">
+          <div class="product-media" :style="getCategoryStyle(form.category)">
+            <img
+              v-if="previewUrl"
+              :src="previewUrl"
+              alt="待上传图片预览"
+              @error="handlePreviewError"
+            />
+            <span v-else class="product-media-placeholder" aria-hidden="true">
+              {{ getCategoryMeta(form.category).icon }}
+            </span>
+          </div>
+          <div class="image-upload-actions">
+            <label
+              class="btn btn-outline btn-sm image-picker"
+              :class="{ 'is-disabled': submitting }"
+            >
+              {{ imageFile ? '更换图片' : '选择图片' }}
+              <input
+                class="image-input"
+                type="file"
+                :accept="IMAGE_ACCEPT"
+                :disabled="submitting"
+                @change="handleImageChange"
+              />
+            </label>
+            <button
+              v-if="imageFile"
+              type="button"
+              class="btn btn-outline btn-sm"
+              :disabled="submitting"
+              @click="removeImage"
+            >
+              移除图片
+            </button>
+          </div>
+        </div>
+        <span class="form-hint">支持 JPG、PNG、WebP，不超过 5MB</span>
+        <div v-if="imageError" class="alert alert-error" role="alert">{{ imageError }}</div>
+      </div>
+
       <div style="display: flex; gap: 10px; flex-wrap: wrap;">
         <button type="submit" class="btn btn-primary" :disabled="submitting">
-          {{ submitting ? '发布中...' : '确认发布' }}
+          {{ uploading ? '图片上传中...' : submitting ? '发布中...' : '确认发布' }}
         </button>
         <RouterLink to="/products" class="btn btn-outline">取消</RouterLink>
       </div>
@@ -101,10 +144,11 @@
 </template>
 
 <script setup>
-import { reactive, ref } from 'vue'
+import { onBeforeUnmount, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { createProduct } from '../api/products'
-import { PRESET_CATEGORIES } from '../utils/categories'
+import { IMAGE_ACCEPT, uploadProductImage, validateImageFile } from '../api/uploads'
+import { PRESET_CATEGORIES, getCategoryMeta, getCategoryStyle } from '../utils/categories'
 
 const router = useRouter()
 
@@ -117,9 +161,45 @@ const form = reactive({
 })
 
 const submitting = ref(false)
+const uploading = ref(false)
 const errorMessage = ref('')
+const imageFile = ref(null)
+const previewUrl = ref('')
+const imageError = ref('')
+// 已上传成功的地址：发布失败后重试时不重复上传
+let uploadedUrl = ''
+
+function removeImage() {
+  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+  previewUrl.value = ''
+  imageFile.value = null
+  imageError.value = ''
+  uploadedUrl = ''
+}
+
+function handleImageChange(event) {
+  const file = event.target.files?.[0]
+  event.target.value = '' // 允许再次选择同一文件
+  if (!file) return
+
+  const message = validateImageFile(file)
+  if (message) {
+    imageError.value = message
+    return
+  }
+
+  removeImage()
+  imageFile.value = file
+  previewUrl.value = URL.createObjectURL(file)
+}
+
+function handlePreviewError() {
+  removeImage()
+  imageError.value = '无法读取该图片，请换一张'
+}
 
 async function handleSubmit() {
+  if (submitting.value) return
   errorMessage.value = ''
 
   const numericPrice = Number(form.price)
@@ -148,12 +228,26 @@ async function handleSubmit() {
 
   submitting.value = true
   try {
+    if (imageFile.value && !uploadedUrl) {
+      uploading.value = true
+      imageError.value = ''
+      try {
+        uploadedUrl = await uploadProductImage(imageFile.value)
+      } catch (err) {
+        imageError.value = `图片上传失败：${err.message}。已填内容会保留，可直接重试，或移除图片后发布。`
+        return
+      } finally {
+        uploading.value = false
+      }
+    }
+
     const created = await createProduct({
       category: form.category,
       title: form.title,
       description: form.description,
       price: Number(numericPrice.toFixed(2)),
-      stock: numericStock
+      stock: numericStock,
+      imageUrl: uploadedUrl || null
     })
     router.push({
       path: '/my-products',
@@ -165,4 +259,6 @@ async function handleSubmit() {
     submitting.value = false
   }
 }
+
+onBeforeUnmount(removeImage)
 </script>

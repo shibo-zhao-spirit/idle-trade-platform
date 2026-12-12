@@ -54,11 +54,14 @@ services:
       - .env
     environment:
       SERVER_PORT: 8080
+      UPLOAD_DIR: /app/uploads
       DB_URL: jdbc:mysql://mysql:3306/campus_trade?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
       REDIS_HOST: redis
       RABBITMQ_HOST: rabbitmq
     ports:
       - "${SERVER_PORT:-8080}:8080"
+    volumes:
+      - uploads_data:/app/uploads
     depends_on:
       mysql:
         condition: service_healthy
@@ -78,3 +81,4 @@ volumes:
   mysql_data:
   redis_data:
   rabbitmq_data:
+  uploads_data:

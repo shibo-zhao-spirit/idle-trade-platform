@@ -23,10 +23,13 @@
 - **防止超卖**：库存通过单条条件 SQL `stock > 0 AND status = 'ON_SALE'` 扣减；只有更新成功才创建订单。取消待支付订单时条件更新状态并返还库存。
 - **订单状态**：`PENDING_PAYMENT -> PAID -> COMPLETED`，或 `PENDING_PAYMENT -> CANCELLED`。支付、完成、取消均使用带原状态条件的更新。
 - **支付回调幂等**：金额用 `BigDecimal.compareTo` 校验；同一已支付订单重复收到相同流水号会成功返回，不同流水号会拒绝。此端点为本地模拟入口，不校验第三方签名。
-- **超时关单**：创建订单和 `ORDER_TIMEOUT` 本地消息在同一事务写入；定时发布器重试待发送消息，将订单 ID 投递到 RabbitMQ TTL 延迟队列，死信队列消费者执行条件关单和库存返还。关单仅影响仍待支付订单。
+- **事务发件箱与订单超时**：创建订单和 `ORDER_TIMEOUT` 本地消息在同一事务写入；定时发布器扫描 `PENDING` 消息，按业务类型路由，RabbitMQ publisher confirm/return 成功后标记 `SENT`，失败保留待重试。订单超时仍投递 TTL 延迟队列，死信消费者执行条件关单和库存返还；关单仅影响仍待支付订单。
 - **议价状态**：`PENDING -> ACCEPTED / REJECTED / EXPIRED`。只有商品卖家可决策；接受时用议价金额创建订单并沿用条件扣库存逻辑。
 - **求购匹配**：新上架商品匹配状态为 `OPEN` 且分类完全相等的求购；关键词按去空格、不区分大小写的标题字面包含判断，预算需不低于商品价格。
-- **收藏通知**：商品降价或从在售变为不可售时，通知其收藏者。求购匹配和收藏通知当前直接写入数据库事务。
+- **站内通知**：所有业务通知先生成包含 UUID `eventId`、接收人、类型、标题、内容和关联信息的 JSON 事件，并与业务数据在同一事务写入 `local_message`。定时发布器发送到持久化 `notification.event` 队列，消费者异步落入 `notification` 表；通知队列最多重试 3 次，仍失败的消息拒绝重入主队列并转到持久化死信队列。`notification.event_id` 唯一索引使发布确认丢失、消息重投等场景幂等。幂等键不用 `type + related + user`，因为同一收藏商品多次合法降价可以产生多条相同类型和关联对象的通知。
+- **业务通知防重**：事件产生侧仍由业务状态机防止重复通知，例如相同支付流水回调只处理一次，超时关闭只对待支付订单成功一次，议价接受只对待处理议价成功一次。议价接受只产生 `BARGAIN_ACCEPTED`，不额外发送 `ORDER_CREATED`。
+- **收藏与求购通知**：商品降价或从在售变为不可售时通知收藏者；新商品按匹配规则通知求购发布者。此类通知也走相同的事务发件箱和 RabbitMQ 流程。
+- **通知降级**：设置 `app.messaging.enabled=false` 时不启用消息消费者/队列配置，`NotificationService.add` 在当前业务事务里同步写入通知表，保留无 RabbitMQ 环境的运行方式。默认值为开启。
 - **信用分**：初始 100，评价 1–2 分扣 5，5 分加 1，3–4 分不变，范围限制在 0–100；低于 60 禁止发布商品和下单。
 - **Redis 缓存**：商品详情按 `product:detail:{id}` 缓存 10 分钟；商品编辑、上下架、订单扣库存和超时返还库存时失效。Redis 不可用时详情查询回源数据库。
 - **越权防护**：除注册/登录外接口均需 JWT。商品编辑仅卖家本人；订单详情限买卖双方、完成仅买家；议价决策仅卖家；求购关闭仅发布者；通知仅本人读取/标记；评价仅已完成订单参与者且每位参与者每单一次。
@@ -41,11 +44,11 @@
 | `sys_user` | 账号、密码哈希、联系方式、信用分 |
 | `product` | 商品信息、价格、库存和上架状态 |
 | `trade_order` | 买卖双方、成交价、订单状态、支付流水及超时时间 |
-| `local_message` | 订单超时消息的事务发件箱和重试状态 |
+| `local_message` | 订单超时和站内通知事件的事务发件箱、发布重试状态 |
 | `bargain` | 买家报价、卖家决策状态及关联订单 |
 | `want_buy` | 求购分类、关键词、预算和状态 |
 | `favorite` | 用户与商品收藏关系 |
-| `notification` | 站内通知及已读状态 |
+| `notification` | 站内通知、`event_id` 消费幂等键及已读状态 |
 | `review` | 订单评价及评价对象 |
 
 价格和预算字段使用 `DECIMAL(12,2)`。表间业务 ID 当前未声明外键约束。
@@ -59,7 +62,7 @@
 | POST | `/api/auth/register` | 注册 | 否 |
 | POST | `/api/auth/login` | 登录并签发 JWT | 否 |
 | POST | `/api/products` | 发布商品 | 是 |
-| GET | `/api/products` | 在售商品分页列表，可传 `category` | 是 |
+| GET | `/api/products` | 在售商品分页列表，可传 `category`、`keyword`（标题/描述包含匹配，最多 50 字） | 是 |
 | GET | `/api/products/mine?page=&size=` | 我的商品分页列表，按创建时间倒序 | 是 |
 | GET | `/api/products/{id}` | 商品详情 | 是 |
 | PUT | `/api/products/{id}` | 编辑本人商品 | 是 |
@@ -88,6 +91,10 @@
 | GET | `/api/notifications/unread-count` | 未读通知数 | 是 |
 | POST | `/api/notifications/{id}/read` | 标记本人通知已读 | 是 |
 
+通知会在议价、订单创建/支付/取消/超时关闭/完成、评价、求购匹配和收藏商品变化后，同事务写出站事件，再由 RabbitMQ 消费者异步落库；列表、未读数和标记已读 API 契约保持不变，包含可空的 `relatedType`（`ORDER`、`BARGAIN`、`PRODUCT`）和 `relatedId`，且只能查看或标记本人通知。议价接受仅向买家发送 `BARGAIN_ACCEPTED`，其关联指向生成的订单；接受时不会向买家另发 `ORDER_CREATED`。支付成功通知买卖双方。求购匹配和收藏通知关联商品。
+
+商品关键词搜索按标题或描述做 `LOCATE` 子串匹配（等价于 `LIKE %kw%`，且 `%`、`_` 不作为通配符）；与分类条件取 AND，空白关键词不筛选。当前数据量较小时足够使用，数据量增长后再评估全文索引。
+
 ## 本地启动
 
 ### Docker Compose
@@ -103,6 +110,8 @@ docker compose up --build
 启动后浏览器访问 <http://localhost:5173>。前端由 Nginx 提供静态页面，并将同源 `/api` 请求反向代理到 `app:8080`。修改前端代码后需重新运行 `docker compose up --build` 以重建镜像；容器版占用 `5173` 端口，不要与本地 `npm run dev` 同时启动。可通过 `FRONTEND_PORT` 修改容器版映射到主机的端口。
 
 Compose 将 `src/main/resources/db/schema.sql` 挂载到 MySQL 首次初始化目录，因此**仅在空的数据卷首次初始化时自动建表**；已有 `mysql_data` 数据卷不会再次执行该脚本。应用在 MySQL、Redis、RabbitMQ 健康后启动。服务端口：前端 `${FRONTEND_PORT:-5173}`、应用 `${SERVER_PORT:-8080}`、MySQL `3306`、Redis `6379`、RabbitMQ `5672`，管理界面 `15672`。
+
+商品图片可在发布或编辑时先登录后调用 `POST /api/uploads/image` 上传（multipart 字段 `file`），再将响应中的 `url` 作为可选 `imageUrl` 提交。支持 jpg/jpeg/png/webp，扩展名与 `Content-Type` 必须匹配，单张最大 5 MB。图片保存在 `UPLOAD_DIR` 指定目录（默认 `./uploads`）；Compose 使用持久化命名卷 `uploads_data` 挂载至 `/app/uploads`。已有 MySQL 数据卷无需手动改表：应用启动时会幂等检查并补充 `product.image_url`，迁移失败会阻止应用启动。
 
 ### 演示数据
 

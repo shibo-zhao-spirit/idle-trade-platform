@@ -137,5 +137,5 @@ class PlatformEdgeCaseTest {
         String body=mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(Map.of("username",username,"password","secret-pass-1","nickname",username))))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(); return json.readValue(json.readTree(body).path("data").toString(),AuthResponse.class);
     }
-    private ProductRequest productRequest(int stock){return new ProductRequest("生活用品","Desk lamp","Used desk lamp",new BigDecimal("35.00"),stock);}
+    private ProductRequest productRequest(int stock){return new ProductRequest("生活用品","Desk lamp","Used desk lamp",new BigDecimal("35.00"),stock,null);}
 }

@@ -32,27 +32,42 @@
         :style="getCategoryStyle(item.category)"
       >
         <div class="record-main">
-          <div class="record-info">
-            <div class="record-badges">
-              <span class="badge badge-category">
-                <span class="category-icon" aria-hidden="true">{{ getCategoryMeta(item.category).icon }}</span>
-                {{ item.category }}
+          <div class="product-row">
+            <div class="product-media product-media--thumb">
+              <img
+                v-if="item.imageUrl && !brokenImages.has(item.imageUrl)"
+                :src="item.imageUrl"
+                :alt="item.title"
+                loading="lazy"
+                @error="brokenImages.add(item.imageUrl)"
+              />
+              <span v-else class="product-media-placeholder" aria-hidden="true">
+                {{ getCategoryMeta(item.category).icon }}
               </span>
-              <span class="badge" :class="statusClass(item.status)">
-                {{ formatStatus(item.status) }}
-              </span>
-              <span class="stock-text">库存 {{ item.stock }}</span>
             </div>
 
-            <RouterLink :to="`/products/${item.id}`" class="product-title">
-              {{ item.title }}
-            </RouterLink>
+            <div class="record-info product-row-info">
+              <div class="record-badges">
+                <span class="badge badge-category">
+                  <span class="category-icon" aria-hidden="true">{{ getCategoryMeta(item.category).icon }}</span>
+                  {{ item.category }}
+                </span>
+                <span class="badge" :class="statusClass(item.status)">
+                  {{ formatStatus(item.status) }}
+                </span>
+                <span class="stock-text">库存 {{ item.stock }}</span>
+              </div>
 
-            <p v-if="item.description" class="product-desc">{{ item.description }}</p>
+              <RouterLink :to="`/products/${item.id}`" class="product-title">
+                {{ item.title }}
+              </RouterLink>
 
-            <div class="record-meta">
-              <span class="price-text">{{ formatPrice(item.price) }}</span>
-              <span class="stock-text">更新于 {{ formatDateTime(item.updatedAt || item.createdAt) }}</span>
+              <p v-if="item.description" class="product-desc">{{ item.description }}</p>
+
+              <div class="record-meta">
+                <span class="price-text">{{ formatPrice(item.price) }}</span>
+                <span class="stock-text">更新于 {{ formatDateTime(item.updatedAt || item.createdAt) }}</span>
+              </div>
             </div>
           </div>
 
@@ -76,7 +91,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { fetchMyFavorites, removeFavorite } from '../api/favorites'
 import { getCategoryMeta, getCategoryStyle } from '../utils/categories'
 import { formatDateTime, formatPrice, formatStatus, statusClass } from '../utils/format'
@@ -86,10 +101,12 @@ const loading = ref(false)
 const removingId = ref(null)
 const errorMessage = ref('')
 const feedbackMessage = ref('')
+const brokenImages = reactive(new Set())
 
 async function loadFavorites() {
   loading.value = true
   errorMessage.value = ''
+  brokenImages.clear()
   try {
     const data = await fetchMyFavorites()
     items.value = Array.isArray(data) ? data : []

@@ -26,7 +26,16 @@ const WANT_BUY_STATUS_MAP = {
 const NOTIFICATION_TYPE_MAP = {
   WANT_BUY_MATCH: '求购匹配',
   PRODUCT_PRICE_DROP: '降价提醒',
-  PRODUCT_UNAVAILABLE: '商品状态变更'
+  PRODUCT_UNAVAILABLE: '商品状态变更',
+  BARGAIN_OFFER: '收到议价',
+  BARGAIN_ACCEPTED: '议价已接受',
+  BARGAIN_REJECTED: '议价已拒绝',
+  ORDER_CREATED: '收到新订单',
+  ORDER_PAID: '订单已支付',
+  ORDER_CANCELLED: '订单已取消',
+  ORDER_TIMEOUT_CLOSED: '订单超时关闭',
+  ORDER_COMPLETED: '交易已完成',
+  REVIEW_RECEIVED: '收到评价'
 }
 
 export function formatPrice(value) {
