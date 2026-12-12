@@ -10,6 +10,7 @@ import com.campus.trade.mapper.WantBuyMapper;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.ArrayList;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
@@ -47,8 +48,7 @@ public class DemoSeedRunner implements CommandLineRunner {
         User seller = findOrCreateUser("demo1", "演示卖家小林");
         User buyer = findOrCreateUser("demo2", "演示买家小周");
 
-        if (products.selectCount(new LambdaQueryWrapper<>()) == 0) {
-            List<Product> examples = List.of(
+        List<Product> examples = List.of(
                     product(seller.getId(), "教材书籍", "高等数学（同济第七版）", "35.00", 2, "九成新，重点章节有少量笔记，适合期末复习。"),
                     product(seller.getId(), "教材书籍", "Java 编程思想", "58.00", 1, "八成新，书页完整，毕业出清。"),
                     product(seller.getId(), "数码电子", "蓝牙降噪耳机", "199.00", 1, "九成新，耳罩已清洁，附充电线。"),
@@ -64,23 +64,81 @@ public class DemoSeedRunner implements CommandLineRunner {
                     product(buyer.getId(), "数码电子", "无线鼠标", "49.00", 2, "仅拆封使用两周，接收器齐全，连接正常。"),
                     product(buyer.getId(), "服饰鞋包", "双肩书包", "75.00", 1, "八成新，拉链完好，容量适合日常上课。"),
                     product(buyer.getId(), "生活用品", "宿舍静音电风扇", "55.00", 1, "九成新，三档风速正常，附底座。"),
-                    product(buyer.getId(), "运动户外", "加厚瑜伽垫", "32.00", 2, "使用次数少，表面已清洁，收纳带齐全。")
+                    product(buyer.getId(), "运动户外", "加厚瑜伽垫", "32.00", 2, "使用次数少，表面已清洁，收纳带齐全。"),
+                    product(seller.getId(), "教材书籍", "大学英语四级词汇书", "18.00", 2, "八成新，重点词汇有少量标记，校内面交。"),
+                    product(buyer.getId(), "教材书籍", "线性代数学习指导", "22.00", 1, "九成新，书页整洁无缺页，宿舍自提。"),
+                    product(seller.getId(), "教材书籍", "大学物理实验报告册", "12.00", 3, "未填写的空白册，封面轻微使用痕迹，校内面交。"),
+                    product(buyer.getId(), "教材书籍", "计算机网络自顶向下方法", "46.00", 1, "八成新，少量划线，毕业出清。"),
+                    product(seller.getId(), "教材书籍", "数据结构课程笔记", "16.00", 2, "自整理复习笔记，内容清晰，图书馆门口面交。"),
+                    product(buyer.getId(), "教材书籍", "概率论与数理统计教材", "30.00", 1, "九成新，书角轻微磨损，宿舍自提。"),
+                    product(seller.getId(), "教材书籍", "考研英语真题解析", "38.00", 1, "八成新，部分题目有笔记，毕业出清。"),
+                    product(buyer.getId(), "教材书籍", "大学化学基础教材", "24.00", 2, "七成新，少量重点标注，校内面交。"),
+                    product(seller.getId(), "教材书籍", "操作系统课程教材", "42.00", 1, "九成新，内页完整，宿舍自提。"),
+                    product(buyer.getId(), "教材书籍", "经济学原理课堂用书", "35.00", 1, "八成新，封面有姓名贴可撕，校内面交。"),
+                    product(seller.getId(), "数码电子", "USB-C 多口扩展坞", "89.00", 1, "九成新，接口功能正常，附收纳袋，宿舍自提。"),
+                    product(buyer.getId(), "数码电子", "便携蓝牙音箱", "79.00", 2, "八成新，续航正常，适合宿舍使用，校内面交。"),
+                    product(seller.getId(), "数码电子", "罗技有线游戏鼠标", "55.00", 1, "九成新，按键滚轮正常，毕业出清。"),
+                    product(buyer.getId(), "数码电子", "手机三脚架自拍杆", "35.00", 2, "使用次数少，夹持稳固，校内面交。"),
+                    product(seller.getId(), "数码电子", "移动硬盘 1TB", "260.00", 1, "八成新，已格式化，读写正常，宿舍自提。"),
+                    product(buyer.getId(), "数码电子", "智能手环运动版", "118.00", 1, "九成新，屏幕无划痕，含充电线，校内面交。"),
+                    product(seller.getId(), "数码电子", "笔记本电脑散热支架", "42.00", 3, "八成新，折叠结构完好，宿舍自提。"),
+                    product(buyer.getId(), "数码电子", "安卓手机快充头 33W", "28.00", 2, "原装正品，使用半年，充电正常，校内面交。"),
+                    product(seller.getId(), "数码电子", "无线蓝牙键盘", "72.00", 1, "九成新，键位无故障，附接收器，毕业出清。"),
+                    product(buyer.getId(), "数码电子", "笔记本电脑内胆包", "32.00", 1, "八成新，适配 14 寸电脑，拉链顺滑，校内面交。"),
+                    product(buyer.getId(), "生活用品", "宿舍折叠晾衣架", "48.00", 1, "八成新，关节牢固，毕业出清。"),
+                    product(seller.getId(), "生活用品", "电热水壶 1.5L", "45.00", 1, "九成新，烧水正常，已清洁，校内面交。"),
+                    product(buyer.getId(), "生活用品", "收纳衣物真空压缩袋", "15.00", 3, "剩余未使用套装，宿舍搬迁转出。"),
+                    product(seller.getId(), "生活用品", "宿舍床头夹式阅读灯", "22.00", 2, "八成新，夹子稳固，亮度可调，宿舍自提。"),
+                    product(buyer.getId(), "生活用品", "简易衣帽挂钩架", "19.00", 1, "九成新，免打孔款，配件齐全，校内面交。"),
+                    product(seller.getId(), "生活用品", "小型加湿器", "36.00", 1, "使用一个冬季，出雾正常，已清洗，毕业出清。"),
+                    product(seller.getId(), "生活用品", "保温饭盒双层款", "30.00", 1, "九成新，无漏水，配勺子，校内面交。"),
+                    product(buyer.getId(), "生活用品", "床上小桌板", "27.00", 1, "八成新，桌腿稳固，宿舍自提。"),
+                    product(seller.getId(), "生活用品", "旅行收纳洗漱包", "16.00", 2, "九成新，拉链正常，毕业出清。"),
+                    product(buyer.getId(), "生活用品", "宿舍插线板 3 米", "25.00", 1, "正规品牌，功能正常，无破损，校内面交。"),
+                    product(seller.getId(), "运动户外", "羽毛球拍一对", "68.00", 1, "八成新，拍线完好，附球拍袋，校内面交。"),
+                    product(buyer.getId(), "运动户外", "可调节哑铃一对", "128.00", 1, "九成新，配重片齐全，宿舍楼下自提。"),
+                    product(seller.getId(), "运动户外", "露营折叠椅", "58.00", 2, "八成新，承重正常，收纳袋齐全，毕业出清。"),
+                    product(buyer.getId(), "运动户外", "足球训练用球", "52.00", 1, "九成新，气压正常，校内面交。"),
+                    product(seller.getId(), "运动户外", "瑜伽拉力带套装", "20.00", 3, "使用次数少，弹力正常，宿舍自提。"),
+                    product(buyer.getId(), "运动户外", "骑行头盔", "75.00", 1, "八成新，内衬干净，尺码可调，校内面交。"),
+                    product(seller.getId(), "运动户外", "跳绳计数款", "18.00", 2, "九成新，计数功能正常，毕业出清。"),
+                    product(buyer.getId(), "运动户外", "露营野餐防潮垫", "46.00", 1, "八成新，无破损，清洁后收纳，校内面交。"),
+                    product(seller.getId(), "运动户外", "篮球护膝一对", "26.00", 1, "使用一个学期，弹性良好，宿舍自提。"),
+                    product(buyer.getId(), "运动户外", "网球拍含拍套", "92.00", 1, "九成新，拍框无裂纹，毕业出清。"),
+                    product(seller.getId(), "服饰鞋包", "帆布通勤鞋 42 码", "58.00", 1, "八成新，鞋底纹路清晰，已清洁，校内面交。"),
+                    product(buyer.getId(), "服饰鞋包", "轻便防水双肩包", "88.00", 1, "九成新，内衬干净，拉链正常，宿舍自提。"),
+                    product(seller.getId(), "服饰鞋包", "秋季针织开衫", "45.00", 2, "八成新，尺码 L，已洗护，毕业出清。"),
+                    product(buyer.getId(), "服饰鞋包", "运动速干外套", "68.00", 1, "九成新，尺码 M，拉链完好，校内面交。"),
+                    product(seller.getId(), "服饰鞋包", "简约斜挎小包", "32.00", 1, "八成新，肩带可调，适合日常通勤，宿舍自提。"),
+                    product(buyer.getId(), "服饰鞋包", "冬季围巾帽子套装", "25.00", 2, "九成新，已清洗，毕业出清。"),
+                    product(seller.getId(), "文具办公", "A4 便携打印机", "320.00", 1, "八成新，打印功能正常，附电源线，校内面交。"),
+                    product(buyer.getId(), "文具办公", "桌面文件收纳架", "28.00", 2, "九成新，结构完整，宿舍自提。"),
+                    product(seller.getId(), "文具办公", "活页笔记本与替芯套装", "20.00", 3, "未用完的替芯一并赠送，毕业出清。"),
+                    product(buyer.getId(), "文具办公", "无线演示翻页笔", "48.00", 1, "九成新，接收器齐全，按键正常，校内面交。")
             );
-            examples.forEach(products::insert);
-            log.info("DEMO SEED: inserted {} example products", examples.size());
-        } else {
-            log.info("DEMO SEED: skipped products because product table is not empty");
+        // 只检查两个演示账号名下的标题，避免用户自建商品阻止补种；演示账号内标题唯一可保证升级幂等。
+        List<String> existingDemoTitles = new ArrayList<>(products.selectList(new LambdaQueryWrapper<Product>()
+                        .in(Product::getSellerId, seller.getId(), buyer.getId()))
+                .stream().map(Product::getTitle).toList());
+        int insertedProducts = 0;
+        for (Product example : examples) {
+            if (!existingDemoTitles.contains(example.getTitle())) {
+                products.insert(example);
+                existingDemoTitles.add(example.getTitle());
+                insertedProducts++;
+            }
         }
+        log.info("DEMO SEED: inserted {} missing example products ({} configured)", insertedProducts, examples.size());
 
         if (wantBuys.selectCount(new LambdaQueryWrapper<>()) == 0) {
-            List<WantBuy> examples = List.of(
+            List<WantBuy> wantBuyExamples = List.of(
                     wantBuy(buyer.getId(), "数码电子", "求购二手显示器，尺寸 23 至 27 寸，功能正常即可", "600.00"),
                     wantBuy(buyer.getId(), "教材书籍", "求购高等数学同济版教材，版本不限，预算内优先", "50.00"),
                     wantBuy(seller.getId(), "生活用品", "求购宿舍用小型电风扇，噪音低、配件齐全", "80.00"),
                     wantBuy(seller.getId(), "运动户外", "求购适合日常通勤的二手自行车，车况良好", "450.00")
             );
-            examples.forEach(wantBuys::insert);
-            log.info("DEMO SEED: inserted {} example want-buy requests", examples.size());
+            wantBuyExamples.forEach(wantBuys::insert);
+            log.info("DEMO SEED: inserted {} example want-buy requests", wantBuyExamples.size());
         } else {
             log.info("DEMO SEED: skipped want-buys because want_buy table is not empty");
         }
