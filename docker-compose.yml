@@ -72,6 +72,8 @@ services:
 
   frontend:
     build: ./frontend
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "${FRONTEND_PORT:-5173}:80"
     depends_on:
