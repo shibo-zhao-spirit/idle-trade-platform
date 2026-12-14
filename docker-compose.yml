@@ -1,0 +1,22 @@
+services:
+  agent:
+    build: .
+    ports: ["8090:8090"]
+    env_file: .env
+    environment:
+      LLM_MODE: ${LLM_MODE:-mock}
+      TRADE_BASE_URL: ${TRADE_BASE_URL:-http://host.docker.internal:8080}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on: []
+  pgvector:
+    image: pgvector/pgvector:pg16
+    profiles: ["pgvector"]
+    environment:
+      POSTGRES_DB: agent
+      POSTGRES_USER: agent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    ports: ["5433:5432"]
+    volumes: ["pgvector-data:/var/lib/postgresql/data"]
+volumes:
+  pgvector-data:
