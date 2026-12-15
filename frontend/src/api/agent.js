@@ -67,9 +67,19 @@ async function requestJson(path, options = {}) {
   return body.data
 }
 
-export const listSessions = () => requestJson('/sessions')
+function normalizeScene(scene) {
+  return scene === 'seller' ? 'seller' : 'support'
+}
 
-export const createSession = () => requestJson('/sessions', { method: 'POST' })
+export const listSessions = (scene = 'support') =>
+  requestJson(`/sessions?scene=${encodeURIComponent(normalizeScene(scene))}`)
+
+export const createSession = (scene = 'support') =>
+  requestJson('/sessions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scene: normalizeScene(scene) })
+  })
 
 export const getSession = (id) => requestJson(`/sessions/${encodeURIComponent(id)}`)
 
@@ -118,7 +128,7 @@ function parseEvent(block) {
  * POST + SSE。收到 done / error 事件后正常返回；
  * 流提前结束抛 CONNECTION_LOST；取消时抛 AbortError。
  */
-export async function streamChat({ message, sessionId, signal, onEvent }) {
+export async function streamChat({ message, sessionId, scene = 'support', signal, onEvent }) {
   const lost = () => new AgentError('CONNECTION_LOST', '连接中断，回复可能不完整，请重试')
   const rethrow = (error) => {
     throw error.name === 'AbortError' ? error : lost()
@@ -127,7 +137,11 @@ export async function streamChat({ message, sessionId, signal, onEvent }) {
   const response = await fetch(`${BASE}/chat/stream`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json', Accept: 'text/event-stream' }),
-    body: JSON.stringify(sessionId ? { message, sessionId } : { message }),
+    body: JSON.stringify({
+      message,
+      scene: normalizeScene(scene),
+      ...(sessionId ? { sessionId } : {})
+    }),
     signal
   }).catch(rethrow)
 

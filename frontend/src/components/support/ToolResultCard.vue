@@ -1,6 +1,6 @@
 <template>
   <div class="tool-card">
-    <p class="heading">{{ title || TITLES[tool] || '查询结果' }}</p>
+    <p class="heading">{{ heading }}</p>
     <p v-if="!entries.length && !title" class="empty">没有查到记录</p>
     <dl v-for="(entry, index) in entries" :key="index">
       <template v-for="row in toRows(entry)" :key="row.label">
@@ -20,7 +20,19 @@ const props = defineProps({
   title: { type: String, default: '' }
 })
 
-const TITLES = { query_my_orders: '我的订单', query_product: '商品信息', cancel_order: '取消结果' }
+const TITLES = {
+  query_my_orders: '我的订单',
+  query_product: '商品信息',
+  query_my_products: '我的在售商品',
+  publish_product: '商品发布结果',
+  create_product: '商品发布结果',
+  generate_product_draft: '卖家助手生成结果',
+  generate_listing: '卖家助手生成结果',
+  draft_product: '卖家助手生成结果',
+  suggest_price: '估价建议',
+  price_reference: '价格参考',
+  cancel_order: '取消结果'
+}
 const STATUS = {
   PENDING_PAYMENT: '待支付',
   PAID: '已支付',
@@ -28,10 +40,12 @@ const STATUS = {
   COMPLETED: '已完成',
   ON_SALE: '在售',
   SOLD: '已售出',
-  OFF_SHELF: '已下架'
+  SOLD_OUT: '已售罄',
+  OFF_SHELF: '已下架',
+  PUBLISHED: '已发布'
 }
 const ORDER_STATUS = ['PENDING_PAYMENT', 'PAID', 'CANCELLED', 'COMPLETED']
-const LIST_KEYS = ['orders', 'products', 'items', 'records', 'list', 'content']
+const LIST_KEYS = ['orders', 'products', 'items', 'records', 'list', 'content', 'data']
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const display = (value) => (typeof value === 'object' ? JSON.stringify(value) : String(value))
@@ -56,8 +70,55 @@ const entries = computed(() => {
   return value === null || value === undefined || value === '' ? [] : [value]
 })
 
+const isPriceRefItem = (item) =>
+  isObject(item) &&
+  (['price_reference', 'suggest_price'].includes(props.tool) ||
+    item.sampleCount !== undefined ||
+    item.medianPrice !== undefined ||
+    item.minPrice !== undefined ||
+    item.maxPrice !== undefined ||
+    Array.isArray(item.prices) ||
+    (item.suggestedPrice !== undefined && !item.title && !item.description))
+
+const heading = computed(() => {
+  if (props.title) return props.title
+  if (TITLES[props.tool]) return TITLES[props.tool]
+  const first = entries.value[0]
+  if (isPriceRefItem(first)) return '价格参考'
+  if (
+    isObject(first) &&
+    (first.orderNo !== undefined || first.orderId !== undefined || ORDER_STATUS.includes(first.status))
+  ) {
+    return '我的订单'
+  }
+  if (isObject(first) && (first.title !== undefined || first.productTitle !== undefined)) {
+    return '我的在售商品'
+  }
+  return '查询结果'
+})
+
 function toRows(item) {
   if (!isObject(item)) return [{ label: '结果', value: display(item) }]
+
+  const filled = (value) => value !== undefined && value !== null && value !== ''
+
+  if (isPriceRefItem(item)) {
+    const priceKnown = [
+      ['建议价', ['suggestedPrice', 'recommendedPrice', 'recommendPrice', 'priceSuggestion', 'suggested_price'], money],
+      ['样本数', ['sampleCount']],
+      ['中位价', ['medianPrice'], money],
+      ['最低价', ['minPrice'], money],
+      ['最高价', ['maxPrice'], money],
+      ['参考说明', ['priceNote', 'message', 'reason']]
+    ]
+    const priceRows = []
+    for (const [label, keys, format = display] of priceKnown) {
+      const key = keys.find((k) => filled(item[k]))
+      if (!key) continue
+      priceRows.push({ label, value: format(item[key]) })
+    }
+    if (priceRows.length) return priceRows
+  }
 
   const isOrder =
     item.orderNo !== undefined ||
@@ -66,16 +127,20 @@ function toRows(item) {
     ORDER_STATUS.includes(item.status)
 
   const known = [
-    [isOrder ? '订单号' : '编号', ['orderNo', 'orderId', 'id']],
-    ['商品', ['productTitle', 'title']],
-    [isOrder ? '金额' : '价格', ['amount', 'totalAmount', 'price'], money],
-    ['状态', ['status'], (value) => STATUS[value] || display(value)],
-    ['库存', ['stock']]
+    [isOrder ? '订单号' : '编号', ['orderNo', 'orderId', 'productId', 'id']],
+    [props.tool === 'query_my_products' ? '标题' : '商品', ['productTitle', 'title', 'name']],
+    ['分类', ['category']],
+    [
+      isOrder ? '金额' : '价格',
+      ['amount', 'totalAmount', 'price', 'suggestedPrice', 'recommendedPrice'],
+      money
+    ],
+    ['状态', ['status', 'productStatus'], (value) => STATUS[value] || display(value)],
+    ['库存', ['stock', 'quantity', 'inventory']]
   ]
 
   const used = new Set()
   const rows = []
-  const filled = (value) => value !== undefined && value !== null && value !== ''
 
   for (const [label, keys, format = display] of known) {
     const key = keys.find((k) => filled(item[k]))

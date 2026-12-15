@@ -5,8 +5,15 @@
         <h1 class="page-title">发布闲置商品</h1>
         <p class="page-subtitle">填写商品分类、价格与成色描述，快速发布闲置好物</p>
       </div>
+      <div class="ai-helper-entry">
+        <button type="button" class="btn btn-outline btn-sm" @click="openSellerAssistant">
+          AI 帮写
+        </button>
+        <span class="form-hint">让卖家助手帮写标题、描述并给出建议价，填入后请核对再手动发布</span>
+      </div>
     </div>
 
+    <div v-if="aiDraftNotice" class="alert alert-success" role="status">{{ aiDraftNotice }}</div>
     <div v-if="errorMessage" class="alert alert-error">{{ errorMessage }}</div>
 
     <form class="form-stack" @submit.prevent="handleSubmit">
@@ -144,11 +151,12 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, reactive, ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { createProduct } from '../api/products'
 import { IMAGE_ACCEPT, uploadProductImage, validateImageFile } from '../api/uploads'
 import { PRESET_CATEGORIES, getCategoryMeta, getCategoryStyle } from '../utils/categories'
+import { OPEN_SELLER_ASSISTANT_EVENT, SELLER_DRAFT_EVENT } from '../utils/sellerDraft'
 
 const router = useRouter()
 
@@ -163,11 +171,48 @@ const form = reactive({
 const submitting = ref(false)
 const uploading = ref(false)
 const errorMessage = ref('')
+const aiDraftNotice = ref('')
 const imageFile = ref(null)
 const previewUrl = ref('')
 const imageError = ref('')
 // 已上传成功的地址：发布失败后重试时不重复上传
 let uploadedUrl = ''
+
+function openSellerAssistant() {
+  window.dispatchEvent(new CustomEvent(OPEN_SELLER_ASSISTANT_EVENT))
+}
+
+function handleSellerDraft(event) {
+  const draft = event?.detail
+  if (!draft || typeof draft !== 'object') return
+
+  let filled = false
+  if (typeof draft.title === 'string' && draft.title.trim()) {
+    form.title = draft.title.trim()
+    filled = true
+  }
+  if (typeof draft.description === 'string' && draft.description.trim()) {
+    form.description = draft.description.trim()
+    filled = true
+  }
+  if (
+    draft.suggestedPrice !== null &&
+    draft.suggestedPrice !== undefined &&
+    draft.suggestedPrice !== '' &&
+    typeof draft.suggestedPrice !== 'boolean'
+  ) {
+    const price = Number(draft.suggestedPrice)
+    if (Number.isFinite(price) && price > 0) {
+      form.price = price.toFixed(2)
+      filled = true
+    }
+  }
+
+  if (filled) {
+    aiDraftNotice.value =
+      '已填入 AI 生成内容，请核对修改后手动点击「确认发布」完成发布，AI 不会自动发布。'
+  }
+}
 
 function removeImage() {
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
@@ -260,5 +305,31 @@ async function handleSubmit() {
   }
 }
 
-onBeforeUnmount(removeImage)
+onMounted(() => {
+  window.addEventListener(SELLER_DRAFT_EVENT, handleSellerDraft)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener(SELLER_DRAFT_EVENT, handleSellerDraft)
+  removeImage()
+})
 </script>
+
+<style scoped>
+.ai-helper-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: 340px;
+  text-align: right;
+}
+
+@media (max-width: 640px) {
+  .ai-helper-entry {
+    align-items: flex-start;
+    max-width: none;
+    text-align: left;
+  }
+}
+</style>
