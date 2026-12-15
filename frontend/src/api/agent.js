@@ -45,6 +45,37 @@ export async function getHealth() {
   return body?.data ?? null
 }
 
+async function requestJson(path, options = {}) {
+  let response
+  try {
+    response = await fetch(`${BASE}${path}`, {
+      ...options,
+      headers: authHeaders(options.headers)
+    })
+  } catch {
+    throw new AgentError('NETWORK_ERROR', '网络异常，请稍后重试')
+  }
+  if (!response.ok) throw await toError(response)
+  const body = await response.json().catch(() => null)
+  if (!body || body.success === false) {
+    throw new AgentError(
+      body?.error || 'BAD_RESPONSE',
+      body?.message || '返回内容无法识别，请稍后重试',
+      response.status
+    )
+  }
+  return body.data
+}
+
+export const listSessions = () => requestJson('/sessions')
+
+export const createSession = () => requestJson('/sessions', { method: 'POST' })
+
+export const getSession = (id) => requestJson(`/sessions/${encodeURIComponent(id)}`)
+
+export const deleteSession = (id) =>
+  requestJson(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
 export async function confirmAction(actionId) {
   let response
   try {

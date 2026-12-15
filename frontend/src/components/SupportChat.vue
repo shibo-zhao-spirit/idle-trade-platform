@@ -10,9 +10,19 @@
 
     <section v-else class="sc-panel" role="dialog" aria-label="智能客服" @keydown.esc="onEscape">
       <header class="sc-header">
-        <h2>智能客服</h2>
-        <span v-if="mode === 'mock'" class="sc-badge">演示模式</span>
-        <button type="button" class="sc-text-btn sc-new" @click="newSession">新会话</button>
+        <h2>{{ viewMode === 'history' ? '历史会话' : '智能客服' }}</h2>
+        <span v-if="mode === 'mock' && viewMode === 'chat'" class="sc-badge">演示模式</span>
+        <button type="button" class="sc-text-btn sc-history-btn" @click="toggleHistory">
+          {{ viewMode === 'history' ? '返回对话' : '历史' }}
+        </button>
+        <button
+          type="button"
+          class="sc-text-btn"
+          :disabled="sending || creatingSession"
+          @click="newSession"
+        >
+          {{ creatingSession ? '创建中…' : '新对话' }}
+        </button>
         <button type="button" class="sc-close" aria-label="关闭" @click="open = false">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -21,64 +31,115 @@
         </button>
       </header>
 
-      <div ref="listEl" class="sc-list" @scroll.passive="onScroll">
-        <p v-if="!chat.messages.length" class="sc-empty">
-          可以问我交易规则、查订单和商品，或取消待支付订单。
-        </p>
+      <div v-if="viewMode === 'history'" class="sc-history">
+        <p v-if="sending" class="sc-history-tip">正在回复中，请先停止生成后再切换或删除会话。</p>
+        <p v-if="sessionsLoading && !sessions.length" class="sc-empty">加载会话中…</p>
+        <div v-else-if="sessionsError" class="sc-history-error" role="alert">
+          <span>{{ sessionsError }}</span>
+          <button type="button" class="sc-text-btn" @click="loadSessions()">重试</button>
+        </div>
+        <p v-else-if="!sessions.length" class="sc-empty">暂无历史会话，点击“新对话”或返回直接提问。</p>
+        <ul v-else class="sc-session-list">
+          <li
+            v-for="s in sessions"
+            :key="s.id"
+            class="sc-session-item"
+            :class="{ active: s.id === chat.sessionId, disabled: sending }"
+          >
+            <button
+              type="button"
+              class="sc-session-pick"
+              :disabled="sending"
+              @click="selectSession(s.id)"
+            >
+              <span class="sc-session-title">{{ sessionTitle(s) }}</span>
+              <span class="sc-session-meta">
+                <span>{{ formatTime(s.updatedAt) }}</span>
+                <span>{{ s.messageCount ?? 0 }} 条消息</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              class="sc-session-del"
+              :disabled="sending || deletingId === s.id"
+              :aria-label="`删除会话 ${sessionTitle(s)}`"
+              @click.stop="removeSession(s)"
+            >
+              {{ deletingId === s.id ? '…' : '删除' }}
+            </button>
+          </li>
+        </ul>
+      </div>
 
-        <div v-for="m in chat.messages" :key="m.id" class="sc-row" :class="m.role">
-          <div class="sc-msg">
-            <p v-if="m.text" class="sc-bubble">{{ m.text }}</p>
-            <ToolResultCard
-              v-for="(item, index) in m.toolResults"
-              :key="index"
-              :tool="item.tool"
-              :result="item.result"
-              :title="m.resultTitle"
-            />
-            <CitationList v-if="m.citations.length" :citations="m.citations" />
+      <template v-else>
+        <div ref="listEl" class="sc-list" @scroll.passive="onScroll">
+          <p v-if="messagesLoading" class="sc-empty">加载会话记录中…</p>
+          <div v-else-if="messagesError" class="sc-history-error" role="alert">
+            <span>{{ messagesError }}</span>
+            <button v-if="chat.sessionId" type="button" class="sc-text-btn" @click="selectSession(chat.sessionId)">
+              重试
+            </button>
+          </div>
+          <p v-else-if="!chat.messages.length" class="sc-empty">
+            可以问我交易规则、查订单和商品，或取消待支付订单。
+          </p>
 
-            <div v-if="m.pendingAction" class="sc-note">
-              <button v-if="m.pendingAction.state === 'waiting'" type="button"
-                      class="sc-text-btn" @click="dialogId = m.id">
-                查看待确认的取消操作
-              </button>
-              <span v-else>{{ ACTION_LABELS[m.pendingAction.state] }}</span>
+          <template v-else>
+            <div v-for="m in chat.messages" :key="m.id" class="sc-row" :class="m.role">
+              <div class="sc-msg">
+                <p v-if="m.text" class="sc-bubble">{{ m.text }}</p>
+                <ToolResultCard
+                  v-for="(item, index) in m.toolResults"
+                  :key="index"
+                  :tool="item.tool"
+                  :result="item.result"
+                  :title="m.resultTitle"
+                />
+                <CitationList v-if="m.citations.length" :citations="m.citations" />
+
+                <div v-if="m.pendingAction" class="sc-note">
+                  <button v-if="m.pendingAction.state === 'waiting'" type="button"
+                          class="sc-text-btn" @click="dialogId = m.id">
+                    查看待确认的取消操作
+                  </button>
+                  <span v-else>{{ ACTION_LABELS[m.pendingAction.state] }}</span>
+                </div>
+
+                <p v-if="m.status === 'streaming'" class="sc-note sc-generating" role="status">生成中…</p>
+                <p v-else-if="m.status === 'stopped'" class="sc-note">已停止生成</p>
+                <div v-else-if="m.status === 'error'" class="sc-error" role="alert">
+                  <span>{{ m.error }}</span>
+                  <button v-if="m.needLogin" type="button" class="sc-text-btn" @click="handleUnauthorized">
+                    重新登录
+                  </button>
+                </div>
+              </div>
             </div>
+          </template>
+        </div>
 
-            <p v-if="m.status === 'streaming'" class="sc-note sc-generating" role="status">生成中…</p>
-            <p v-else-if="m.status === 'stopped'" class="sc-note">已停止生成</p>
-            <div v-else-if="m.status === 'error'" class="sc-error" role="alert">
-              <span>{{ m.error }}</span>
-              <button v-if="m.needLogin" type="button" class="sc-text-btn" @click="handleUnauthorized">
-                重新登录
-              </button>
-            </div>
+        <div class="sc-composer">
+          <div class="sc-chips">
+            <button v-for="q in QUICK_QUESTIONS" :key="q" type="button" class="sc-chip"
+                    :disabled="sending || messagesLoading" @click="send(q)">
+              {{ q }}
+            </button>
+          </div>
+          <div class="sc-input">
+            <textarea
+              ref="inputEl"
+              v-model="draft"
+              rows="2"
+              aria-label="输入问题"
+              placeholder="Enter 发送，Shift+Enter 换行"
+              :disabled="sending || messagesLoading"
+              @keydown.enter="onEnter"
+            ></textarea>
+            <button v-if="sending" type="button" class="sc-stop" @click="stopStream">停止</button>
+            <button v-else type="button" class="sc-send" :disabled="messagesLoading || !draft.trim()" @click="send()">发送</button>
           </div>
         </div>
-      </div>
-
-      <div class="sc-composer">
-        <div class="sc-chips">
-          <button v-for="q in QUICK_QUESTIONS" :key="q" type="button" class="sc-chip"
-                  :disabled="sending" @click="send(q)">
-            {{ q }}
-          </button>
-        </div>
-        <div class="sc-input">
-          <textarea
-            ref="inputEl"
-            v-model="draft"
-            rows="2"
-            aria-label="输入问题"
-            placeholder="Enter 发送，Shift+Enter 换行"
-            :disabled="sending"
-            @keydown.enter="onEnter"
-          ></textarea>
-          <button v-if="sending" type="button" class="sc-stop" @click="stopStream">停止</button>
-          <button v-else type="button" class="sc-send" :disabled="!draft.trim()" @click="send()">发送</button>
-        </div>
-      </div>
+      </template>
     </section>
 
     <ConfirmActionDialog
@@ -95,7 +156,16 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { confirmAction, getHealth, handleUnauthorized, streamChat } from '../api/agent'
+import {
+  confirmAction,
+  createSession,
+  deleteSession,
+  getHealth,
+  getSession,
+  handleUnauthorized,
+  listSessions,
+  streamChat
+} from '../api/agent'
 import { getToken, getUser } from '../utils/storage'
 import CitationList from './support/CitationList.vue'
 import ToolResultCard from './support/ToolResultCard.vue'
@@ -103,14 +173,21 @@ import ConfirmActionDialog from './support/ConfirmActionDialog.vue'
 
 const QUICK_QUESTIONS = ['超时多久自动关单？', '查一下我的订单', '信用分低于 60 会怎样？', '帮我取消待支付订单']
 const ACTION_LABELS = { confirmed: '已确认取消', expired: '确认已过期，请重新发起', used: '该操作已执行过' }
-const MAX_SAVED = 100
 
 const route = useRoute()
 const router = useRouter()
 
 const open = ref(false)
+const viewMode = ref('chat')
 const userId = ref(null)
 const chat = ref(emptyChat(null))
+const sessions = ref([])
+const sessionsLoading = ref(false)
+const sessionsError = ref('')
+const creatingSession = ref(false)
+const deletingId = ref('')
+const messagesLoading = ref(false)
+const messagesError = ref('')
 const draft = ref('')
 const sending = ref(false)
 const mode = ref('')
@@ -123,6 +200,9 @@ let controller = null
 let authTimer = 0
 let stickToBottom = true
 let lastScrollTop = 0
+let listSeq = 0
+let detailSeq = 0
+let loadedInitialSession = false
 
 const hiddenRoute = computed(() => ['/login', '/register'].includes(route.path))
 const dialogMessage = computed(() =>
@@ -137,43 +217,116 @@ function storageKey(owner) {
   return `campus_trade_agent_chat_${owner}`
 }
 
-function loadChat(owner) {
-  if (owner == null) return emptyChat(null)
+// 会话历史已迁移至服务端持久化：清理旧版 localStorage 缓存键，不再从中读取或写入消息历史（token / user 键保留不动）。
+function clearLegacyStorage(owner) {
+  if (owner == null) return
   try {
-    const saved = JSON.parse(localStorage.getItem(storageKey(owner)))
-    if (Array.isArray(saved?.messages)) {
-      const messages = saved.messages.map((m) =>
-        m.status === 'streaming' ? { ...m, status: 'error', error: '上次回复被中断，请重新提问' } : m
-      )
-      return { owner, sessionId: saved.sessionId || null, messages }
-    }
+    localStorage.removeItem(storageKey(owner))
   } catch {
-    // 记录损坏或存储不可用：从空会话开始
+    // 存储不可用时忽略
   }
-  return emptyChat(owner)
 }
 
-function save(target) {
-  if (target.owner == null) return
-  try {
-    localStorage.setItem(storageKey(target.owner), JSON.stringify({
-      sessionId: target.sessionId,
-      messages: target.messages.slice(-MAX_SAVED)
-    }))
-  } catch {
-    // 存储已满或被禁用：仅保留内存中的会话
+function sessionTitle(session) {
+  const t = session?.title?.trim()
+  return t || '新对话'
+}
+
+function formatTime(iso) {
+  if (!iso) return ''
+  const ms = Date.parse(String(iso).replace(/(\.\d{3})\d+/, '$1'))
+  if (Number.isNaN(ms)) return ''
+  const diff = Date.now() - ms
+  if (diff >= 0 && diff < 60_000) return '刚刚'
+  if (diff >= 0 && diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`
+  const date = new Date(ms)
+  const now = new Date()
+  const hm = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  if (ms >= startToday) return hm
+  if (ms >= startToday - 86_400_000) return `昨天 ${hm}`
+  if (date.getFullYear() === now.getFullYear()) return `${date.getMonth() + 1}月${date.getDate()}日`
+  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`
+}
+
+function normalizeToolResult(raw) {
+  if (raw == null) return null
+  let obj = raw
+  if (typeof obj === 'string') {
+    try {
+      obj = JSON.parse(obj)
+    } catch {
+      return { tool: '', result: obj }
+    }
   }
+  if (obj && typeof obj === 'object' && !Array.isArray(obj) && ('tool' in obj || 'result' in obj)) {
+    return {
+      tool: obj.tool || '',
+      result: obj.result !== undefined ? obj.result : obj
+    }
+  }
+  return { tool: '', result: obj }
+}
+
+function mapPendingFromHistory(m) {
+  const status = m.pendingActionStatus
+  if (status && status !== 'PENDING') {
+    return {
+      actionId: m.pendingAction?.actionId || '',
+      summary: m.pendingAction?.summary || '',
+      expiresAt: m.pendingAction?.expiresAt || '',
+      state: status === 'CONFIRMED' ? 'confirmed' : status === 'EXPIRED' ? 'expired' : 'used',
+      error: ''
+    }
+  }
+  if (status === 'PENDING' && m.pendingAction?.actionId) {
+    return {
+      actionId: m.pendingAction.actionId,
+      summary: m.pendingAction.summary || '确定取消这笔订单吗？',
+      expiresAt: m.pendingAction.expiresAt,
+      state: 'waiting',
+      error: ''
+    }
+  }
+  return null
+}
+
+function mapHistoryMessages(rawList) {
+  return (rawList || []).map((m) => {
+    if (m.role === 'user') {
+      return newMessage('user', { id: m.id ?? undefined, text: m.content || '' })
+    }
+    const toolNorm = normalizeToolResult(m.toolResult)
+    return newMessage('assistant', {
+      id: m.id ?? undefined,
+      text: m.content || '',
+      citations: Array.isArray(m.citations) ? m.citations : [],
+      toolResults: toolNorm ? [toolNorm] : [],
+      pendingAction: mapPendingFromHistory(m)
+    })
+  })
 }
 
 function syncUser() {
   const id = getToken() ? (getUser()?.userId ?? null) : null
   if (id === userId.value) return false
   stopStream()
+  listSeq++
+  detailSeq++
   dialogId.value = null
   draft.value = ''
+  viewMode.value = 'chat'
   userId.value = id
-  chat.value = loadChat(id)
-  if (id == null) open.value = false
+  sessions.value = []
+  sessionsError.value = ''
+  messagesError.value = ''
+  loadedInitialSession = false
+  chat.value = emptyChat(id)
+  if (id != null) {
+    clearLegacyStorage(id)
+  } else {
+    open.value = false
+  }
   return true
 }
 
@@ -187,14 +340,149 @@ function openChat() {
   getHealth()
     .then((data) => { mode.value = data?.mode || '' })
     .catch(() => { mode.value = '' })
+  loadSessions({ autoSelectRecent: !loadedInitialSession && !chat.value.sessionId && !chat.value.messages.length })
   scrollToBottom(true)
 }
 
-function newSession() {
-  stopStream()
+function toggleHistory() {
+  if (viewMode.value === 'history') {
+    viewMode.value = 'chat'
+    scrollToBottom()
+    return
+  }
+  viewMode.value = 'history'
+  if (userId.value != null) loadSessions()
+}
+
+async function loadSessions({ autoSelectRecent = false } = {}) {
+  if (userId.value == null) return
+  const seq = ++listSeq
+  sessionsLoading.value = true
+  sessionsError.value = ''
+  try {
+    const list = await listSessions()
+    if (seq !== listSeq) return
+    sessions.value = Array.isArray(list) ? list : []
+    loadedInitialSession = true
+    if (autoSelectRecent && sessions.value.length > 0 && !chat.value.sessionId && !chat.value.messages.length) {
+      await selectSession(sessions.value[0].id)
+    }
+  } catch (error) {
+    if (seq !== listSeq) return
+    sessionsError.value = error.message || '加载会话列表失败'
+  } finally {
+    if (seq === listSeq) sessionsLoading.value = false
+  }
+}
+
+async function refreshSessionsQuietly() {
+  if (userId.value == null) return
+  const seq = ++listSeq
+  try {
+    const list = await listSessions()
+    if (seq !== listSeq) return
+    sessions.value = Array.isArray(list) ? list : []
+    sessionsError.value = ''
+  } catch {
+    // 静默刷新失败不打断当前对话，可在历史面板重试
+  }
+}
+
+// 流式生成期间禁止切换、新建或删除会话，避免消息流交叉串话；用户可先点击「停止」再切换。
+async function selectSession(id) {
+  if (!id || sending.value || userId.value == null) return
+  const seq = ++detailSeq
+  const target = chat.value
+  target.sessionId = id
   dialogId.value = null
-  chat.value = emptyChat(userId.value)
-  save(chat.value)
+  messagesError.value = ''
+  messagesLoading.value = true
+  viewMode.value = 'chat'
+  try {
+    const detail = await getSession(id)
+    if (seq !== detailSeq || target !== chat.value) return
+    target.sessionId = detail?.id || id
+    target.messages = mapHistoryMessages(detail?.messages)
+    scrollToBottom(true)
+  } catch (error) {
+    if (seq !== detailSeq || target !== chat.value) return
+    target.messages = []
+    messagesError.value = error.message || '加载会话详情失败'
+  } finally {
+    if (seq === detailSeq) messagesLoading.value = false
+  }
+}
+
+// 新建会话方案：点击「新对话」立即调用 POST /agent-api/api/sessions 创建空会话并切换，保证历史列表与后端一致。
+async function newSession() {
+  if (sending.value || creatingSession.value || userId.value == null) return
+  creatingSession.value = true
+  sessionsError.value = ''
+  try {
+    const created = await createSession()
+    detailSeq++
+    dialogId.value = null
+    messagesError.value = ''
+    messagesLoading.value = false
+    const nextChat = emptyChat(userId.value)
+    nextChat.sessionId = created?.id || null
+    chat.value = nextChat
+    if (created?.id) {
+      sessions.value = [created, ...sessions.value.filter((s) => s.id !== created.id)]
+    }
+    viewMode.value = 'chat'
+    focusInput()
+  } catch (error) {
+    sessionsError.value = error.message || '创建新对话失败'
+    viewMode.value = 'history'
+  } finally {
+    creatingSession.value = false
+  }
+}
+
+async function removeSession(session) {
+  if (!session?.id || sending.value || deletingId.value || userId.value == null) return
+  if (!window.confirm(`确定删除会话“${sessionTitle(session)}”吗？删除后不可恢复。`)) return
+  deletingId.value = session.id
+  sessionsError.value = ''
+  try {
+    await deleteSession(session.id)
+    const idx = sessions.value.findIndex((s) => s.id === session.id)
+    const nextList = sessions.value.filter((s) => s.id !== session.id)
+    sessions.value = nextList
+    if (chat.value.sessionId === session.id) {
+      dialogId.value = null
+      messagesError.value = ''
+      const nextSession = nextList[idx] || nextList[idx - 1] || null
+      if (nextSession) {
+        const seq = ++detailSeq
+        const target = chat.value
+        target.sessionId = nextSession.id
+        messagesLoading.value = true
+        try {
+          const detail = await getSession(nextSession.id)
+          if (seq === detailSeq && target === chat.value) {
+            target.sessionId = detail?.id || nextSession.id
+            target.messages = mapHistoryMessages(detail?.messages)
+          }
+        } catch (err) {
+          if (seq === detailSeq && target === chat.value) {
+            target.messages = []
+            messagesError.value = err.message || '加载会话详情失败'
+          }
+        } finally {
+          if (seq === detailSeq) messagesLoading.value = false
+        }
+      } else {
+        detailSeq++
+        chat.value = emptyChat(userId.value)
+      }
+    }
+  } catch (error) {
+    sessionsError.value = error.message || '删除会话失败'
+  } finally {
+    deletingId.value = ''
+  }
 }
 
 function newMessage(role, fields = {}) {
@@ -214,26 +502,30 @@ function newMessage(role, fields = {}) {
 
 async function send(preset) {
   const message = (preset ?? draft.value).trim()
-  if (!message || sending.value || syncUser() || userId.value == null) return
+  if (!message || sending.value || messagesLoading.value || syncUser() || userId.value == null) return
   if (preset === undefined) draft.value = ''
 
   const target = chat.value
   target.messages.push(newMessage('user', { text: message }))
   target.messages.push(newMessage('assistant', { status: 'streaming' }))
   const reply = target.messages[target.messages.length - 1]
-  save(target)
   scrollToBottom(true)
 
   const current = new AbortController()
   controller = current
   sending.value = true
+  let completed = false
   try {
     await streamChat({
       message,
       sessionId: target.sessionId,
       signal: current.signal,
-      onEvent: (type, data) => applyEvent(target, reply, type, data)
+      onEvent: (type, data) => {
+        if (type === 'done') completed = true
+        applyEvent(target, reply, type, data)
+      }
     })
+    if (completed && target === chat.value) refreshSessionsQuietly()
   } catch (error) {
     if (error.name !== 'AbortError') fail(reply, error.code, error.message)
   } finally {
@@ -242,7 +534,6 @@ async function send(preset) {
       sending.value = false
     }
     if (target === chat.value) {
-      save(target)
       scrollToBottom()
       focusInput()
     }
@@ -291,7 +582,6 @@ function setPending(target, reply, action) {
   }
   if (target === chat.value) {
     dialogId.value = reply.id
-    save(target)
   }
 }
 
@@ -303,7 +593,6 @@ function stopStream() {
   chat.value.messages.forEach((m) => {
     if (m.status === 'streaming') m.status = 'stopped'
   })
-  save(chat.value)
 }
 
 async function confirmPending() {
@@ -322,6 +611,7 @@ async function confirmPending() {
       toolResults: [{ tool: 'cancel_order', result }]
     }))
     if (dialogId.value === message.id) dialogId.value = null
+    refreshSessionsQuietly()
   } catch (error) {
     if (error.code === 'ACTION_ALREADY_USED') {
       action.state = 'used'
@@ -335,7 +625,6 @@ async function confirmPending() {
   } finally {
     confirming.value = false
     if (target === chat.value) {
-      save(target)
       scrollToBottom(true)
     }
   }
@@ -353,6 +642,7 @@ function onEscape(event) {
 
 function onScroll() {
   const el = listEl.value
+  if (!el) return
   if (el.scrollHeight - el.scrollTop - el.clientHeight < 40) stickToBottom = true
   else if (el.scrollTop < lastScrollTop) stickToBottom = false
   lastScrollTop = el.scrollTop
@@ -366,7 +656,9 @@ async function scrollToBottom(force = false) {
 
 async function focusInput() {
   await nextTick()
-  if (!dialogId.value && window.matchMedia('(min-width: 641px)').matches) inputEl.value?.focus()
+  if (!dialogId.value && viewMode.value === 'chat' && window.matchMedia('(min-width: 641px)').matches) {
+    inputEl.value?.focus()
+  }
 }
 
 watch(() => route.fullPath, syncUser)
@@ -378,6 +670,8 @@ onMounted(() => window.addEventListener('storage', syncUser))
 onBeforeUnmount(() => {
   window.removeEventListener('storage', syncUser)
   clearInterval(authTimer)
+  listSeq++
+  detailSeq++
   controller?.abort()
 })
 
@@ -440,7 +734,7 @@ syncUser()
   color: var(--warning);
   font-size: 12px;
 }
-.sc-new { margin-left: auto; }
+.sc-history-btn { margin-left: auto; }
 .sc-close {
   display: inline-flex;
   padding: 4px;
@@ -456,6 +750,101 @@ syncUser()
   color: var(--primary);
   font-size: 13px;
   cursor: pointer;
+}
+
+.sc-history {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  background: var(--surface-muted);
+}
+.sc-history-tip {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 12px;
+}
+.sc-history-error {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  color: var(--danger);
+  font-size: 13px;
+  text-align: center;
+}
+.sc-session-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sc-session-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.sc-session-item.active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.sc-session-item.disabled { opacity: 0.7; }
+.sc-session-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.sc-session-pick:disabled { cursor: not-allowed; }
+.sc-session-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 500;
+}
+.sc-session-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.sc-session-del {
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.sc-session-del:hover:not(:disabled) {
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 
 .sc-list {
