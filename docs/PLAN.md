@@ -27,7 +27,7 @@ flowchart LR
 
 - 手写编排 + 显式工具 DTO/schema：流程容易解释和测试，不引入 Spring AI/LangChain4j 的额外抽象与版本约束。
 - `VectorStore` / `EmbeddingProvider` 接口隔离后端。默认内存向量库以余弦相似度检索，确定性字符 n-gram 向量保证零中间件启动。可选 pgvector 用于小型服务的持久向量检索；不选 Milvus/Elasticsearch，避免 MVP 额外集群、运维和资源成本。
-- pgvector profile 使用 PostgreSQL JDBC 与向量扩展，维度由 `EMBEDDING_DIMENSIONS` 配置；切换维度必须同步重建向量表。内存会话默认；可选 Redis 会话实现由 `session-redis` profile 启用，TTL 和最大历史轮数可配。相比额外关系库会话表，Redis 与部署栈更贴近平台现有组件；默认测试不依赖 Redis。
+- pgvector profile 使用 PostgreSQL JDBC 与向量扩展，维度由 `EMBEDDING_DIMENSIONS` 配置；切换维度必须同步重建向量表。会话表与可选 pgvector 向量表共用 PostgreSQL、使用不同表；`SESSION_STORE=auto/jdbc/memory` 控制会话后端。持久化会话不过期，`SESSION_MAX_TURNS` 只限制上下文恢复长度。
 - LLM 遵循 OpenAI chat completions / embeddings 兼容协议。无 key 或 `LLM_MODE=mock` 使用规则意图路由；真实模式通过工具调用选择白名单工具。模型错误明确返回 502/错误事件，不回退成伪造答案。
 
 ## 对外接口契约
@@ -39,12 +39,12 @@ flowchart LR
 | `POST /api/chat` | JSON `{sessionId?,message}`；返回 `{sessionId,reply,mock,citations[],toolResult?,pendingAction?,usage}`。首次请求可不带 sessionId。 |
 | `POST /api/chat/stream` | 同一请求体，`text/event-stream`。事件顺序按实际流程发送：`delta`（逐段文本）、`citations`、`tool_result`、`pending_action`、`done`；异常发 `error` 后结束。每个事件 data 为 JSON。 |
 | `POST /api/actions/{actionId}/confirm` | 对创建取消动作的用户执行一次确认；成功/失败结构化返回。重复确认返回 `ACTION_ALREADY_USED`，过期返回 `ACTION_EXPIRED`。 |
-| `GET /api/health` | 返回服务状态、`mode`、`vectorStore`、`knowledgeChunks`。 |
+| `GET /api/health` | 返回服务状态、`mode`、`vectorStore`、实际会话存储类型 `sessionStore`、`knowledgeChunks`。 |
 | `GET /api/admin/usage` | 返回内存累计请求数与 prompt/completion token 计数（mock 估算标记）；非持久化诊断指标。 |
 
 SSE 每条记录格式 `event: <type>\ndata: <json>\n\n`。`delta` data `{text}`；`citations` data `{citations:[{document,title,excerpt}]}`；`pending_action` data `{actionId,summary,expiresAt}`；`tool_result` data `{tool,result}`；`done` data 同步响应摘要；`error` data `{error,message}`。SSE 仍需登录，连接断开不代表撤销已完成的只读查询；取消只在独立确认接口执行。
 
-会话由服务端生成 UUID，绑定 userId，内存默认 TTL 到期清理且最多保留配置轮数。跨用户会话访问返回 404，避免泄露其存在性。取消 action 为短期、一次性记录，绑定 userId、订单摘要和过期时间；确认时先原子占用，再以原 JWT 调平台取消。创建 action 前先查订单，只有平台确认其为当前用户可访问且 `PENDING_PAYMENT` 才返回摘要。平台 403/404 映射为不泄露对象信息的拒绝响应。
+会话由服务端生成 UUID，绑定 userId 并持久化。跨用户会话访问返回 404，避免泄露其存在性。取消 action 为短期、一次性记录，绑定 userId、订单摘要和过期时间；确认时先原子占用，再以原 JWT 调平台取消。创建 action 前先查订单，只有平台确认其为当前用户可访问且 `PENDING_PAYMENT` 才返回摘要。平台 403/404 映射为不泄露对象信息的拒绝响应。
 
 ## 交易平台契约
 
@@ -61,14 +61,14 @@ SSE 每条记录格式 `event: <type>\ndata: <json>\n\n`。`delta` data `{text}`
 3. 实现知识库种子、切片、双 embedding / vector store 接口与检索引用。
 4. 实现交易 HTTP 客户端、白名单工具、取消确认动作、会话归属。
 5. 实现 mock 与 OpenAI 兼容模型编排、同步和 SSE、用量统计、限流。
-6. 增加默认零中间件测试、Docker/Compose、README 和配置示例。
-7. 执行 `mvn test`，尝试 mock 启动验证；本地 git init 并提交，不配置远端。
+6. 增加默认自动降级测试、Docker/Compose、README 和配置示例。
+7. 执行 `mvn test`，尝试 mock 启动验证。
 
 ## 降级与风险
 
-- 默认 `mock` + 内存存储不依赖任何外部服务；重启后会话、动作和用量丢失，适用于演示与测试。
+- 会话默认写入 PostgreSQL；`SESSION_STORE=auto` 在数据库初始化失败时降级到内存，降级后重启会丢失会话。action 和 usage 仍为内存态，重启后丢失。
 - 交易平台不可用时返回明确 502，不用本地数据猜测订单/库存；取消接口错误不得伪报成功。
 - 模型超时、非 2xx、格式错误均返回 `LLM_UNAVAILABLE`；仅无 key/mock 配置时进入 mock。
-- pgvector profile 依赖 PostgreSQL 扩展和一致的向量维度；Compose 提供可选 pgvector 服务，云端未验证时在 README 明示。
-- Redis profile 依赖可达 Redis；默认测试不激活此 profile。限流和 usage 默认内存实现，多实例时计数不共享。
+- pgvector profile 依赖 PostgreSQL 扩展和一致的向量维度；Compose 默认启动 pgvector 服务，真实 PostgreSQL/pgvector 环境仍需部署验证。
+- 会话可降级为内存；限流、action 和 usage 默认内存实现，多实例时这些状态不共享。
 - 规则知识库只说明已核对的业务事实：待支付超时默认 15 分钟且可配置；已支付无退款入口；已取消订单的支付回调会被拒绝；不编造退款到账流程。

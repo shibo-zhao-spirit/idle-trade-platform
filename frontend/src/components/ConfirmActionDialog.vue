@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref } from 'vue'
 import { confirmAction } from '../api/chat'
 
 const props = defineProps({ action: { type: Object, required: true } })
-const emit = defineEmits(['confirmed', 'close'])
+const emit = defineEmits(['confirmed', 'close', 'status'])
 
 const ERRORS = {
   ACTION_ALREADY_USED: '该操作已经执行过，请勿重复确认。可查询订单核对状态。',
@@ -37,6 +37,8 @@ async function submit() {
   } catch (e) {
     dead.value = e.code in ERRORS
     error.value = ERRORS[e.code] || e.message
+    if (e.code === 'ACTION_ALREADY_USED') emit('status', 'CONFIRMED')
+    else if (e.code === 'ACTION_EXPIRED') emit('status', 'EXPIRED')
     if (e.code === 'UNAUTHORIZED') window.alert(e.message)
   } finally {
     busy.value = false

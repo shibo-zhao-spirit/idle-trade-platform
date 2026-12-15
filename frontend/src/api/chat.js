@@ -2,6 +2,16 @@ import { ApiError, request, send, toJson } from './http'
 
 export const getHealth = () => request('/agent-api/api/health')
 
+export const listSessions = () => request('/agent-api/api/sessions')
+
+export const createSession = () => request('/agent-api/api/sessions', { method: 'POST' })
+
+export const getSession = (id) =>
+  request(`/agent-api/api/sessions/${encodeURIComponent(id)}`)
+
+export const deleteSession = (id) =>
+  request(`/agent-api/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
 export const confirmAction = (actionId) =>
   request(`/agent-api/api/actions/${encodeURIComponent(actionId)}/confirm`, { method: 'POST' })
 

@@ -1,12 +1,12 @@
 # 旧物新主客服 Agent（后端）
 
-独立的 Java 17 / Spring Boot 3.3.5 微服务。提供带引用的 RAG 问答、订单和商品只读查询、取消待支付订单二次确认。服务只通过 HTTP 调用交易平台，不直连其数据库。默认 mock 模型 + 内存向量/会话，无需中间件即可运行。
+独立的 Java 17 / Spring Boot 3.3.5 微服务。提供带引用的 RAG 问答、订单和商品只读查询、取消待支付订单二次确认。服务只通过 HTTP 调用交易平台，不直连其数据库。会话默认尝试 PostgreSQL 持久化，连接失败时降级为内存；mock 模型和内存向量可用于无外部服务开发。
 
 ## 架构与取舍
 
 请求经过 Bearer JWT 必需校验、用户会话归属和限流后进入手写 Agent 编排。编排只暴露 `query_my_orders`、`query_product`、`cancel_order` 三个工具；取消工具只创建短期待确认动作，独立确认 API 才会透传 JWT 调交易平台。userId 从 JWT subject 解析后只用于本服务的会话、限流和动作绑定，平台负责 JWT 签名校验及资源鉴权。
 
-RAG 以标题段落切片，元数据包含文档名和片段标题，使用字符 n-gram 本地向量与余弦相似度检索。抽象为 `EmbeddingProvider` / `VectorStore` 便于替换；MVP 默认内存实现，避免引入 Milvus/Elasticsearch 等额外集群。配置模型 key 后切换 OpenAI 兼容 chat completions 和 embeddings 能力（远程 embedding 可替换本地 provider）。真实模型异常返回明确错误，不伪装成功。当前持久化接口边界在 PLAN 中说明；默认会话、action、usage 均为内存态，重启丢失。
+RAG 以标题段落切片，元数据包含文档名和片段标题，使用字符 n-gram 本地向量与余弦相似度检索。抽象为 `EmbeddingProvider` / `VectorStore` 便于替换；默认内存实现。会话写入 PostgreSQL 的 `agent_sessions` / `agent_messages` 表，和可选 pgvector 向量表共用数据库但使用不同表。`SESSION_STORE=auto` 默认快速探测数据库，失败告警并退回内存；`jdbc` 要求数据库可用，`memory` 强制内存。`/api/health` 的 `sessionStore` 表示实际后端。Compose 默认启动 pgvector PostgreSQL，以免单独再引入 MySQL 中间件；`SPRING_PROFILES_ACTIVE=pgvector` 仍只控制 RAG 向量存储，不影响会话存储。
 
 ## 快速启动（mock）
 
@@ -50,8 +50,13 @@ curl -s http://localhost:8090/api/actions/<actionId>/confirm \
 
 - `POST /api/chat`：同步聊天，body `{sessionId?,message}`；响应含 `sessionId,reply,mock,citations,toolResult,pendingAction,usage`。
 - `POST /api/chat/stream`：同请求体，SSE `delta`、`citations`、`tool_result`、`pending_action`、`done`；异常为 `error` 事件。每事件 data 为 JSON。
+- `GET /api/sessions`：当前用户会话列表，按 `updatedAt` 倒序；项目字段 `id,title,createdAt,updatedAt,messageCount`。
+- `POST /api/sessions`：创建空会话，返回上述字段，标题为“新会话”。
+- `GET /api/sessions/{id}`：会话字段加 `messages`；每条消息字段为 `id,role,content,citations,toolResult,pendingAction,pendingActionStatus,createdAt`。时间为 ISO-8601 Instant；空引用为 `[]`，缺失工具/动作数据为 `null`。
+- `DELETE /api/sessions/{id}`：删除会话及消息，返回 `{id,deleted:true}`。不存在或越权统一 404 `SESSION_NOT_FOUND`。
+- chat 不带 `sessionId` 时成功后自动创建并返回新 id；用户与助手消息、引用、工具结果和待确认动作同时落库，错误轮次不写入。历史从数据库恢复，`SESSION_MAX_TURNS` 只限制提供给模型的最近轮数。
 - `POST /api/actions/{actionId}/confirm`：绑定用户、短时有效、一次性确认取消。
-- `GET /api/health`：模式、向量库类型、知识片段数。
+- `GET /api/health`：模式、向量库类型、实际会话存储类型（`sessionStore`）和知识片段数。
 - `GET /api/admin/usage`：内存累计调用和 token 估算；当前仅作为诊断接口，不做管理员身份授权隔离。
 
 所有 `/api/**`（health 除外）需要登录。错误格式 `{success:false,error,message}`。请求限长默认 2000 字，速率默认每用户每分钟 30 次，支持环境变量调整。
@@ -63,7 +68,9 @@ export JAVA_HOME="$HOME/workspace/tools/jdk-17.0.21.1+2"; export PATH="$JAVA_HOM
 ~/.local/bin/mvn -Dmaven.repo.local="$HOME/.m2/repository" test
 ```
 
-测试使用 MockMvc 和 stubbed `TradeClient`，不依赖真实交易平台或模型。Docker Compose 默认 mock 一键起；可用 `docker compose --profile pgvector up` 启动可选 pgvector 服务，并在服务环境设置 `SPRING_PROFILES_ACTIVE=pgvector`、PostgreSQL 连接参数。`EMBEDDING_DIMENSIONS` 必须与向量表一致；更换维度需清空并重建表。Redis 会话可通过 `SPRING_PROFILES_ACTIVE=session-redis` 开启，配置 Redis 地址；默认会话为内存。action、限流和 usage 仍为内存态，多实例部署前需要共享这些状态。pgvector/Redis 外部 profile 未在云端沙箱实测。
+测试使用 MockMvc 和 stubbed `TradeClient`，不依赖真实交易平台或模型。Docker Compose 默认启动 agent、前端和 pgvector PostgreSQL；会话使用该 PostgreSQL，数据卷 `pgvector-data` 保留数据。`POSTGRES_URL/USER/PASSWORD` 配置会话库和可选 pgvector 数据库。`SESSION_STORE` 支持 `auto`、`jdbc`、`memory`。`SPRING_PROFILES_ACTIVE=pgvector` 只控制 RAG 向量存储，不改变会话存储；会话存储由 `SESSION_STORE` 控制。`EMBEDDING_DIMENSIONS` 必须与向量表一致；更换维度需清空并重建表。action、限流和 usage 仍为内存态，多实例部署前需要共享这些状态。
+
+旧内存及 Redis 会话属于临时态（原 TTL 为 120 分钟），不会迁移。升级后旧 `sessionId` 查询返回 404，前端 localStorage 的旧历史也不导入；新会话写入数据库，服务重启后保留。
 
 ## 规则和已知限制
 

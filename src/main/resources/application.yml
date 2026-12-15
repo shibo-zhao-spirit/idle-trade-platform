@@ -5,20 +5,18 @@ server:
 spring:
   application:
     name: idle-trade-support-agent
-  data:
-    redis:
-      host: ${REDIS_HOST:localhost}
-      port: ${REDIS_PORT:6379}
   datasource:
     url: ${POSTGRES_URL:jdbc:postgresql://localhost:5432/agent}
     username: ${POSTGRES_USER:agent}
     password: ${POSTGRES_PASSWORD:change-me}
+    hikari:
+      connection-timeout: 2000
 agent:
   mode: ${LLM_MODE:${LLM_API_KEY:mock}}
   trade-base-url: ${TRADE_BASE_URL:http://localhost:8080}
   input-max-length: ${INPUT_MAX_LENGTH:2000}
   rate-limit-per-minute: ${RATE_LIMIT_PER_MINUTE:30}
-  session-ttl-minutes: ${SESSION_TTL_MINUTES:120}
+  session-store: ${SESSION_STORE:auto}
   session-max-turns: ${SESSION_MAX_TURNS:12}
   action-ttl-minutes: ${ACTION_TTL_MINUTES:5}
   embedding-dimensions: ${EMBEDDING_DIMENSIONS:256}
