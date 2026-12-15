@@ -73,8 +73,16 @@ export JAVA_HOME="$HOME/workspace/tools/jdk-17.0.21.1+2"; export PATH="$JAVA_HOM
 
 Vue 3 对话页在 `frontend/`：登录（交易平台账号，演示 demo1/demo2 密码 123456）、SSE 流式回复、引用出处卡片、工具结果卡片、取消订单二次确认弹窗（带倒计时）。
 
+前后端一起启动（推荐）：
+
+```bash
+docker compose up -d --build   # 后端 8090 + 前端 http://localhost:5175
+```
+
+前端容器 nginx 代理：`/agent-api` → 客服后端 `agent:8090`（SSE 关缓冲），`/trade-api` → 宿主机交易平台后端 8081。本地开发也可单独跑：
+
 ```bash
 cd frontend && npm install && npm run dev   # http://localhost:5173
 ```
 
-开发代理：`/agent-api` → 客服后端 8090，`/trade-api` → 交易平台后端 8080（VM 上交易后端映射 8081 时改 `vite.config.js` 代理目标）。生产部署需自行配置这两个前缀的反向代理与前端路由回退。
+开发代理：`/agent-api` → 客服后端 8090，`/trade-api` → 交易平台后端 8080（VM 上交易后端映射 8081 时改 `vite.config.js` 代理目标）。
