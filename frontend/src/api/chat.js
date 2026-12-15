@@ -2,9 +2,14 @@ import { ApiError, request, send, toJson } from './http'
 
 export const getHealth = () => request('/agent-api/api/health')
 
-export const listSessions = () => request('/agent-api/api/sessions')
+export const listSessions = (scene = 'support') =>
+  request(`/agent-api/api/sessions?scene=${encodeURIComponent(normalizeScene(scene))}`)
 
-export const createSession = () => request('/agent-api/api/sessions', { method: 'POST' })
+export const createSession = (scene = 'support') =>
+  request('/agent-api/api/sessions', {
+    method: 'POST',
+    body: { scene: normalizeScene(scene) },
+  })
 
 export const getSession = (id) =>
   request(`/agent-api/api/sessions/${encodeURIComponent(id)}`)
@@ -30,11 +35,15 @@ function parseFrame(frame) {
   }
 }
 
-export async function streamChat({ sessionId, message, signal }, onEvent) {
+function normalizeScene(scene) {
+  return scene === 'seller' ? 'seller' : 'support'
+}
+
+export async function streamChat({ sessionId, message, scene = 'support', signal }, onEvent) {
   const res = await send('/agent-api/api/chat/stream', {
     method: 'POST',
     headers: { Accept: 'text/event-stream' },
-    body: { message, ...(sessionId && { sessionId }) },
+    body: { message, scene: normalizeScene(scene), ...(sessionId && { sessionId }) },
     signal,
   })
   if (!res.ok || !res.headers.get('content-type')?.includes('text/event-stream')) {

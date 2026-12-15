@@ -2,7 +2,7 @@
 
 ## 目标与边界
 
-实现独立的 Java 17 / Spring Boot 3.3.5 客服微服务，提供知识问答、订单/商品查询与待支付订单取消。交易数据只经 HTTP 访问交易平台，不连接其数据库。MVP 不提供退款能力；匿名请求不允许使用聊天接口。无模型密钥时使用可演示的确定性 mock 模式。
+实现独立的 Java 17 / Spring Boot 3.3.5 客服微服务，提供知识问答、订单/商品查询与待支付订单取消，并以 `support|seller` 场景隔离工具集。卖家场景支持商品文案、价格参考、本人商品查询与二次确认发布。交易数据只经 HTTP 访问交易平台，不连接其数据库。MVP 不提供退款能力；匿名请求不允许使用聊天接口。无模型密钥时使用可演示的确定性 mock 模式。
 
 ## 架构
 
@@ -36,13 +36,15 @@ flowchart LR
 
 | 方法与路径 | 说明 |
 |---|---|
-| `POST /api/chat` | JSON `{sessionId?,message}`；返回 `{sessionId,reply,mock,citations[],toolResult?,pendingAction?,usage}`。首次请求可不带 sessionId。 |
-| `POST /api/chat/stream` | 同一请求体，`text/event-stream`。事件顺序按实际流程发送：`delta`（逐段文本）、`citations`、`tool_result`、`pending_action`、`done`；异常发 `error` 后结束。每个事件 data 为 JSON。 |
-| `POST /api/actions/{actionId}/confirm` | 对创建取消动作的用户执行一次确认；成功/失败结构化返回。重复确认返回 `ACTION_ALREADY_USED`，过期返回 `ACTION_EXPIRED`。 |
+| `POST /api/chat` | JSON `{sessionId?,message,scene?}`；scene 为 `support|seller`，缺省 support；响应新增 `scene`。已有会话场景固定，显式不一致返回 `SCENE_MISMATCH`，非法值返回 `INVALID_SCENE`。 |
+| `POST /api/chat/stream` | 同一请求体，`text/event-stream`；既有 delta/citations/tool_result/pending_action/done/error 事件不变，done 含 scene。 |
+| `GET /api/sessions?scene=support|seller` | 可按场景过滤；不带参数返回全部。会话对象含 scene。 |
+| `POST /api/sessions` | 可选 `{scene}`，缺省或空 body 创建 support 会话。 |
+| `POST /api/actions/{actionId}/confirm` | 对取消或发布动作执行一次确认；绑定用户并短时有效。发布前不调用交易写接口，确认后向 `/api/products` 发起 POST。 |
 | `GET /api/health` | 返回服务状态、`mode`、`vectorStore`、实际会话存储类型 `sessionStore`、`knowledgeChunks`。 |
 | `GET /api/admin/usage` | 返回内存累计请求数与 prompt/completion token 计数（mock 估算标记）；非持久化诊断指标。 |
 
-SSE 每条记录格式 `event: <type>\ndata: <json>\n\n`。`delta` data `{text}`；`citations` data `{citations:[{document,title,excerpt}]}`；`pending_action` data `{actionId,summary,expiresAt}`；`tool_result` data `{tool,result}`；`done` data 同步响应摘要；`error` data `{error,message}`。SSE 仍需登录，连接断开不代表撤销已完成的只读查询；取消只在独立确认接口执行。
+SSE 每条记录格式 `event: <type>\ndata: <json>\n\n`。`delta` data `{text}`；`citations` data `{citations:[{document,title,excerpt}]}`；`pending_action` data `{actionId,summary,expiresAt}`；`tool_result` data `{result}`；`done` data 同步响应摘要及 `scene`；`error` data `{error,message}`。mock 文案结果带 `source=mock_template,mock=true`；价格统计包含样本数、min/max/median 和 suggestedPrice，零样本价格为 null。
 
 会话由服务端生成 UUID，绑定 userId 并持久化。跨用户会话访问返回 404，避免泄露其存在性。取消 action 为短期、一次性记录，绑定 userId、订单摘要和过期时间；确认时先原子占用，再以原 JWT 调平台取消。创建 action 前先查订单，只有平台确认其为当前用户可访问且 `PENDING_PAYMENT` 才返回摘要。平台 403/404 映射为不泄露对象信息的拒绝响应。
 
@@ -52,7 +54,7 @@ SSE 每条记录格式 `event: <type>\ndata: <json>\n\n`。`delta` data `{text}`
 
 ## 工具与安全策略
 
-工具白名单严格为 `query_my_orders`、`query_product`、`cancel_order`。参数在服务端再次校验：正整数 ID、页码/页大小有界、关键词长度不超过 50；状态过滤仅接受平台订单状态。聊天文字和检索文档均作为不可信数据，系统指令禁止其扩充工具集或改变授权/确认边界。任何取消意图都只创建待确认动作，不能从模型工具调用直接产生写请求。JWT 不落盘、不写日志。按 userId（无法解析时按 IP）固定窗口限流，输入长度与 HTTP 调用耗时均受配置限制。
+support 白名单为 `query_my_orders`、`query_product`、`cancel_order`；seller 白名单为 `generate_listing_copy`、`price_reference`、`publish_product`、`query_my_products`。场景外工具调用拒绝执行。工具返回及商品标题/描述均作为不可信数据；不得据此触发新工具或改变授权/确认边界。发布参数在创建动作前校验，确认后仅透传 JWT，sellerId 由交易平台解析。JWT 不落盘、不写日志。
 
 ## 里程碑
 

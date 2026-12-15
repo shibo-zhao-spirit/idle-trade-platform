@@ -6,6 +6,7 @@ import org.springframework.http.*;import org.springframework.http.client.SimpleC
  public TradeClient(AgentProperties p){client=RestClient.builder().baseUrl(p.tradeBaseUrl()).requestFactory(new SimpleClientHttpRequestFactory(){{setConnectTimeout(3000);setReadTimeout(5000);}}).build();}
  public JsonNode get(String path,Identity id){return call(HttpMethod.GET,path,id,null);}
  public JsonNode post(String path,Identity id){return call(HttpMethod.POST,path,id,null);}
+ public JsonNode post(String path,Identity id,Object body){return call(HttpMethod.POST,path,id,body);}
  private JsonNode call(HttpMethod method,String path,Identity id,Object body){try{
    JsonNode envelope=client.method(method).uri(path).header(HttpHeaders.AUTHORIZATION,"Bearer "+id.bearer()).contentType(MediaType.APPLICATION_JSON).body(body==null?"":body).retrieve().body(JsonNode.class);
    if(envelope==null||!envelope.path("success").asBoolean())throw new ApiException("TRADE_ERROR","交易平台未能处理请求",HttpStatus.BAD_GATEWAY);

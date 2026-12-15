@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   createSession,
@@ -13,11 +13,42 @@ import { logout } from '../api/auth'
 import { ApiError, getUsername } from '../api/http'
 import CitationList from '../components/CitationList.vue'
 import ConfirmActionDialog from '../components/ConfirmActionDialog.vue'
+import SellerDraftCard from '../components/SellerDraftCard.vue'
 import ToolResultCard from '../components/ToolResultCard.vue'
+import {
+  draftKey,
+  extractSellerDraft,
+  filterSessionsByScene,
+  getActionKind,
+} from '../utils/sellerDraft'
 
 const router = useRouter()
 const username = getUsername()
-const chips = ['超时多久自动关单？', '查一下我的订单', '信用分低于 60 会怎样？', '帮我取消待支付订单']
+const SCENE_CONFIG = {
+  support: {
+    brand: '旧物新主 · 智能客服',
+    welcomeTitle: '你好，我是旧物新主智能客服',
+    welcomeDesc: '我可以查订单、查商品、解答平台规则，也能帮你取消待支付订单（执行前需要你确认）。',
+    chips: [
+      { label: '超时多久自动关单？', message: '超时多久自动关单？' },
+      { label: '查一下我的订单', message: '查一下我的订单' },
+      { label: '信用分低于 60 会怎样？', message: '信用分低于 60 会怎样？' },
+      { label: '帮我取消待支付订单', message: '帮我取消待支付订单' },
+    ],
+    placeholder: '输入问题，Enter 发送，Shift+Enter 换行',
+  },
+  seller: {
+    brand: '旧物新主 · 卖家助手',
+    welcomeTitle: '你好，我是旧物新主卖家助手',
+    welcomeDesc: '我可以帮你撰写商品标题和描述、提供合理估价、查询在售商品；发布商品前需要你确认。',
+    chips: [
+      { label: '帮我写商品描述', message: '帮我生成商品文案（标题描述）' },
+      { label: '这个定价多少合适', message: '这个定价多少合适？请给建议价和价格参考' },
+      { label: '查我的在售商品', message: '查我的在售商品（我的商品列表）' },
+    ],
+    placeholder: '描述商品成色、配件、原价或提问，Enter 发送，Shift+Enter 换行',
+  },
+}
 const ACTION_STATUS_TEXT = {
   CONFIRMED: '已确认/已执行',
   EXPIRED: '确认已过期，请重新发起',
@@ -31,6 +62,8 @@ if (username) {
   } catch {}
 }
 
+const scene = ref('support')
+const sceneConfig = computed(() => SCENE_CONFIG[scene.value] || SCENE_CONFIG.support)
 const sessions = ref([])
 const sessionsLoading = ref(false)
 const sessionsError = ref('')
@@ -124,7 +157,10 @@ function mapHistoryMessages(rawList) {
       mapped.push({ id: m.id ?? uid(), role: 'user', text: m.content || '' })
       continue
     }
-    const toolNorm = normalizeToolResult(m.toolResult)
+    const draft =
+      extractSellerDraft(m.toolResult) ||
+      (m.draft || m.productDraft ? extractSellerDraft(m) : null)
+    const toolNorm = draft ? null : normalizeToolResult(m.toolResult)
     const pendingAction = m.pendingAction?.actionId ? m.pendingAction : null
     const pendingActionStatus = m.pendingActionStatus || null
     const citations = Array.isArray(m.citations) ? m.citations : []
@@ -142,57 +178,68 @@ function mapHistoryMessages(rawList) {
           pendingActionStatus,
         }
       : null
-    const toolMsg = toolNorm
+    const sideMsg = draft
       ? {
-          id: `${m.id ?? uid()}-tool`,
-          role: 'tool',
-          tool: toolNorm.tool,
-          result: toolNorm.result,
-          done:
-            toolNorm.tool === 'cancel_order' &&
-            (pendingActionStatus === 'CONFIRMED' ||
-              toolNorm.result?.success === true ||
-              toolNorm.result?.status === 'CANCELLED'),
+          id: `${m.id ?? uid()}-draft`,
+          role: 'draft',
+          draft,
         }
-      : null
+      : toolNorm
+        ? {
+            id: `${m.id ?? uid()}-tool`,
+            role: 'tool',
+            tool: toolNorm.tool,
+            result: toolNorm.result,
+            done:
+              (toolNorm.tool === 'cancel_order' &&
+                (pendingActionStatus === 'CONFIRMED' ||
+                  toolNorm.result?.success === true ||
+                  toolNorm.result?.status === 'CANCELLED')) ||
+              ((toolNorm.tool === 'publish_product' || toolNorm.tool === 'create_product') &&
+                (pendingActionStatus === 'CONFIRMED' ||
+                  toolNorm.result?.success === true ||
+                  toolNorm.result?.status === 'ON_SALE')),
+          }
+        : null
 
-    if (assistantMsg && toolMsg) {
-      if (assistantMsg.text) mapped.push(assistantMsg, toolMsg)
-      else mapped.push(toolMsg, assistantMsg)
+    if (assistantMsg && sideMsg) {
+      if (assistantMsg.text) mapped.push(assistantMsg, sideMsg)
+      else mapped.push(sideMsg, assistantMsg)
     } else if (assistantMsg) {
       mapped.push(assistantMsg)
-    } else if (toolMsg) {
-      mapped.push(toolMsg)
+    } else if (sideMsg) {
+      mapped.push(sideMsg)
     }
   }
   return mapped
 }
 
 async function loadSessions({ autoSelect = false } = {}) {
+  const targetScene = scene.value
   const seq = ++listSeq
   sessionsLoading.value = true
   sessionsError.value = ''
   try {
-    const list = await listSessions()
-    if (seq !== listSeq) return
-    sessions.value = Array.isArray(list) ? list : []
+    const list = await listSessions(targetScene)
+    if (seq !== listSeq || scene.value !== targetScene) return
+    sessions.value = filterSessionsByScene(list, targetScene)
     if (autoSelect && sessions.value.length > 0 && !sessionId.value) {
-      await selectSession(sessions.value[0].id)
+      await selectSession(sessions.value[0].id, targetScene)
     }
   } catch (e) {
-    if (seq !== listSeq) return
+    if (seq !== listSeq || scene.value !== targetScene) return
     sessionsError.value = e instanceof ApiError ? e.message : '加载会话列表失败'
   } finally {
-    if (seq === listSeq) sessionsLoading.value = false
+    if (seq === listSeq && scene.value === targetScene) sessionsLoading.value = false
   }
 }
 
-async function refreshSessionsQuietly() {
+async function refreshSessionsQuietly(targetScene = scene.value) {
   const seq = ++listSeq
   try {
-    const list = await listSessions()
-    if (seq !== listSeq) return
-    sessions.value = Array.isArray(list) ? list : []
+    const list = await listSessions(targetScene)
+    if (seq !== listSeq || scene.value !== targetScene) return
+    sessions.value = filterSessionsByScene(list, targetScene)
     sessionsError.value = ''
   } catch {
     // 静默刷新失败不打断当前对话，可在侧栏手动重试
@@ -200,7 +247,7 @@ async function refreshSessionsQuietly() {
 }
 
 // 流式生成期间禁止切换、新建或删除会话，防止不同会话的消息流交叉串话；用户可先点击「停止」再切换。
-async function selectSession(id) {
+async function selectSession(id, targetScene = scene.value) {
   if (!id || sending.value) return
   const seq = ++detailSeq
   sessionId.value = id
@@ -210,26 +257,43 @@ async function selectSession(id) {
   sidebarOpen.value = false
   try {
     const detail = await getSession(id)
-    if (seq !== detailSeq) return
+    if (seq !== detailSeq || scene.value !== targetScene) return
     sessionId.value = detail?.id || id
     messages.value = mapHistoryMessages(detail?.messages)
     scrollToBottom()
   } catch (e) {
-    if (seq !== detailSeq) return
+    if (seq !== detailSeq || scene.value !== targetScene) return
     messages.value = []
     messagesError.value = e instanceof ApiError ? e.message : '加载会话详情失败'
   } finally {
-    if (seq === detailSeq) messagesLoading.value = false
+    if (seq === detailSeq && scene.value === targetScene) messagesLoading.value = false
   }
+}
+
+function switchScene(nextScene) {
+  if (sending.value || nextScene === scene.value) return
+  scene.value = nextScene
+  listSeq++
+  detailSeq++
+  sessionId.value = ''
+  messages.value = []
+  messagesError.value = ''
+  messagesLoading.value = false
+  pending.value = null
+  sessions.value = []
+  sessionsError.value = ''
+  loadSessions({ autoSelect: true })
 }
 
 // 新建会话方案：点击「新对话」立即调用 POST /agent-api/api/sessions 创建空会话并切换，保证侧栏列表与后端一致。
 async function newChat() {
   if (sending.value || creatingSession.value) return
+  const targetScene = scene.value
   creatingSession.value = true
   sessionsError.value = ''
   try {
-    const created = await createSession()
+    const created = await createSession(targetScene)
+    if (scene.value !== targetScene) return
     detailSeq++
     if (created?.id) {
       sessions.value = [created, ...sessions.value.filter((s) => s.id !== created.id)]
@@ -243,7 +307,9 @@ async function newChat() {
     pending.value = null
     sidebarOpen.value = false
   } catch (e) {
-    sessionsError.value = e instanceof ApiError ? e.message : '创建新对话失败'
+    if (scene.value === targetScene) {
+      sessionsError.value = e instanceof ApiError ? e.message : '创建新对话失败'
+    }
   } finally {
     creatingSession.value = false
   }
@@ -252,10 +318,12 @@ async function newChat() {
 async function removeSession(session) {
   if (!session?.id || sending.value || deletingId.value) return
   if (!window.confirm(`确定删除会话“${sessionTitle(session)}”吗？删除后不可恢复。`)) return
+  const targetScene = scene.value
   deletingId.value = session.id
   sessionsError.value = ''
   try {
     await deleteSession(session.id)
+    if (scene.value !== targetScene) return
     const idx = sessions.value.findIndex((s) => s.id === session.id)
     const nextList = sessions.value.filter((s) => s.id !== session.id)
     sessions.value = nextList
@@ -264,7 +332,7 @@ async function removeSession(session) {
       messagesError.value = ''
       const nextSession = nextList[idx] || nextList[idx - 1] || null
       if (nextSession) {
-        await selectSession(nextSession.id)
+        await selectSession(nextSession.id, targetScene)
       } else {
         detailSeq++
         sessionId.value = ''
@@ -272,7 +340,9 @@ async function removeSession(session) {
       }
     }
   } catch (e) {
-    sessionsError.value = e instanceof ApiError ? e.message : '删除会话失败'
+    if (scene.value === targetScene) {
+      sessionsError.value = e instanceof ApiError ? e.message : '删除会话失败'
+    }
   } finally {
     deletingId.value = ''
   }
@@ -281,6 +351,11 @@ async function removeSession(session) {
 function addTool(bot, tool, result) {
   const index = messages.value.indexOf(bot)
   messages.value.splice(bot.text ? index + 1 : index, 0, { id: uid(), role: 'tool', tool, result })
+}
+
+function addDraft(bot, draft) {
+  const index = messages.value.indexOf(bot)
+  messages.value.splice(bot.text ? index + 1 : index, 0, { id: uid(), role: 'draft', draft })
 }
 
 function attachPending(bot, action) {
@@ -305,6 +380,7 @@ async function send(preset) {
   const text = (preset ?? input.value).trim()
   if (!text || sending.value || messagesLoading.value) return
   if (preset === undefined) input.value = ''
+  const targetScene = scene.value
   messagesError.value = ''
   sending.value = true
   const ctrl = (controller = new AbortController())
@@ -323,13 +399,26 @@ async function send(preset) {
   let gotTool = false
   let gotPending = false
   let completed = false
+  const seenDrafts = new Set()
+
+  const appendDraftOnce = (draft) => {
+    if (!draft) return false
+    const key = draftKey(draft)
+    if (seenDrafts.has(key)) return false
+    seenDrafts.add(key)
+    addDraft(bot, draft)
+    return true
+  }
+
   const onEvent = (event, data) => {
-    if (ctrl.signal.aborted) return
+    if (ctrl.signal.aborted || scene.value !== targetScene) return
     if (event === 'delta') bot.text += data?.text || ''
     else if (event === 'citations') bot.citations = data?.citations || []
     else if (event === 'tool_result') {
       gotTool = true
-      addTool(bot, data?.tool || '', data?.result ?? data)
+      const draft = extractSellerDraft(data)
+      if (draft) appendDraftOnce(draft)
+      else addTool(bot, data?.tool || '', data?.result ?? data)
     } else if (event === 'pending_action' && data?.actionId) {
       gotPending = true
       attachPending(bot, data)
@@ -339,8 +428,12 @@ async function send(preset) {
       if (!bot.text) bot.text = data?.reply || ''
       if (!bot.citations.length) bot.citations = data?.citations || []
       if (!gotTool && data?.toolResult != null) {
-        addTool(bot, data.toolResult.tool || '', data.toolResult.result ?? data.toolResult)
+        const trDraft = extractSellerDraft(data.toolResult)
+        if (trDraft) appendDraftOnce(trDraft)
+        else addTool(bot, data.toolResult.tool || '', data.toolResult.result ?? data.toolResult)
       }
+      const doneDraft = extractSellerDraft(data)
+      if (doneDraft) appendDraftOnce(doneDraft)
       if (!gotPending && data?.pendingAction?.actionId) attachPending(bot, data.pendingAction)
     } else if (event === 'error') {
       bot.error = data?.message || data?.error || '生成回复失败'
@@ -351,8 +444,11 @@ async function send(preset) {
     }
   }
   try {
-    await streamChat({ sessionId: sessionId.value, message: text, signal: ctrl.signal }, onEvent)
-    if (completed) refreshSessionsQuietly()
+    await streamChat(
+      { sessionId: sessionId.value, message: text, scene: targetScene, signal: ctrl.signal },
+      onEvent,
+    )
+    if (completed && scene.value === targetScene) refreshSessionsQuietly(targetScene)
   } catch (e) {
     if (e.name !== 'AbortError') {
       bot.error = e instanceof ApiError ? e.message : '网络异常，回复可能不完整'
@@ -395,11 +491,27 @@ function onKeydown(e) {
 }
 
 function onConfirmed(result) {
+  const action = pending.value?.action
+  const kind = getActionKind(action, scene.value)
+  const toolName =
+    kind === 'publish'
+      ? 'publish_product'
+      : kind === 'cancel'
+        ? 'cancel_order'
+        : action?.tool || action?.actionType || action?.type || 'confirm_action'
+
   updatePendingStatus(pending.value?.messageId, 'CONFIRMED')
-  messages.value.push({ id: uid(), role: 'tool', tool: 'cancel_order', result, done: true })
+  messages.value.push({ id: uid(), role: 'tool', tool: toolName, result, done: true })
   pending.value = null
   scrollToBottom()
-  refreshSessionsQuietly()
+  refreshSessionsQuietly(scene.value)
+}
+
+function pendingActionLinkText(action) {
+  const kind = getActionKind(action, scene.value)
+  if (kind === 'publish') return '查看待确认的发布操作'
+  if (kind === 'cancel') return '查看待确认的取消操作'
+  return '查看待确认的操作'
 }
 
 function actionStatusLabel(msg) {
@@ -474,7 +586,27 @@ function exit() {
     <div class="chat">
       <header>
         <button class="btn small menu-btn" aria-label="打开会话列表" @click="sidebarOpen = true">历史</button>
-        <strong class="brand">旧物新主 · 智能客服</strong>
+        <strong class="brand">{{ sceneConfig.brand }}</strong>
+        <div class="scene-switch" role="group" aria-label="切换助手场景">
+          <button
+            type="button"
+            class="scene-btn"
+            :class="{ active: scene === 'support' }"
+            :disabled="sending"
+            @click="switchScene('support')"
+          >
+            客服
+          </button>
+          <button
+            type="button"
+            class="scene-btn"
+            :class="{ active: scene === 'seller' }"
+            :disabled="sending"
+            @click="switchScene('seller')"
+          >
+            卖家助手
+          </button>
+        </div>
         <span v-if="mock" class="badge">演示模式</span>
         <span class="who">{{ username }}</span>
         <button class="btn" :disabled="sending || creatingSession" @click="newChat">新对话</button>
@@ -493,13 +625,14 @@ function exit() {
           </div>
 
           <div v-else-if="!messages.length" class="card welcome">
-            <h2>你好，我是旧物新主智能客服</h2>
-            <p>我可以查订单、查商品、解答平台规则，也能帮你取消待支付订单（执行前需要你确认）。</p>
+            <h2>{{ sceneConfig.welcomeTitle }}</h2>
+            <p>{{ sceneConfig.welcomeDesc }}</p>
           </div>
 
           <template v-else>
             <div v-for="m in messages" :key="m.id" :class="['msg', m.role]">
-              <ToolResultCard v-if="m.role === 'tool'" class="side" :tool="m.tool" :result="m.result" :done="m.done" />
+              <SellerDraftCard v-if="m.role === 'draft'" class="side" :draft="m.draft" />
+              <ToolResultCard v-else-if="m.role === 'tool'" class="side" :tool="m.tool" :result="m.result" :done="m.done" />
               <template v-else>
                 <div class="card bubble">
                   <span class="text">{{ m.text }}</span>
@@ -514,7 +647,7 @@ function exit() {
                     class="link-btn"
                     @click="openPendingDialog(m)"
                   >
-                    查看待确认的取消操作
+                    {{ pendingActionLinkText(m.pendingAction) }}
                   </button>
                   <span v-else-if="m.pendingActionStatus">{{ actionStatusLabel(m) }}</span>
                 </div>
@@ -527,13 +660,21 @@ function exit() {
       <footer>
         <div class="footer-inner">
           <div class="chips">
-            <button v-for="c in chips" :key="c" class="chip" :disabled="sending || messagesLoading" @click="send(c)">{{ c }}</button>
+            <button
+              v-for="c in sceneConfig.chips"
+              :key="c.label"
+              class="chip"
+              :disabled="sending || messagesLoading"
+              @click="send(c.message)"
+            >
+              {{ c.label }}
+            </button>
           </div>
           <div class="composer">
             <textarea
               v-model="input"
               rows="2"
-              placeholder="输入问题，Enter 发送，Shift+Enter 换行"
+              :placeholder="sceneConfig.placeholder"
               aria-label="输入问题"
               :disabled="sending || messagesLoading"
               @keydown="onKeydown"
@@ -548,6 +689,7 @@ function exit() {
         v-if="pending"
         :key="pending.action.actionId"
         :action="pending.action"
+        :scene="scene"
         @confirmed="onConfirmed"
         @status="(status) => updatePendingStatus(pending?.messageId, status)"
         @close="pending = null"
@@ -633,6 +775,32 @@ function exit() {
 .chat { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100%; }
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; background: #fff; border-bottom: 1px solid var(--border); }
 .brand { margin-right: auto; }
+.scene-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  flex-shrink: 0;
+}
+.scene-btn {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.scene-btn.active {
+  background: #fff;
+  color: var(--primary);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
+}
+.scene-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .badge { padding: 0 8px; font-size: 12px; color: #92400e; background: #fef3c7; border-radius: var(--radius); }
 .who { color: var(--muted); }
 .list { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 12px; }
