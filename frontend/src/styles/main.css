@@ -1391,3 +1391,10 @@ body{background:linear-gradient(180deg,#EAF1EC 0,#F3F5F2 220px)}
   /* 客服 FAB 抬到操作栏上方，不遮挡下单/议价（scoped 样式需 !important 覆盖） */
   body.detail-action-bar-page .sc-fab{bottom:calc(130px + env(safe-area-inset-bottom,0px)) !important}
 }
+
+/* 手机端避让智能客服 FAB：主内容区底部预留 FAB 高度，
+   滚到底时分页下一页、列表末项、表单提交按钮都不被遮挡 */
+@media (max-width:768px){
+  .main-content{padding-bottom:calc(104px + env(safe-area-inset-bottom,0px))}
+  .pagination .btn{min-height:44px;padding-left:18px;padding-right:18px}
+}
