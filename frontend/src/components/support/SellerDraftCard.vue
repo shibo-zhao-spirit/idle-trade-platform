@@ -77,7 +77,7 @@ const sampleSummary = computed(() => {
 <style scoped>
 .draft-card {
   padding: 10px 12px;
-  border: 1px solid #bfdbfe;
+  border: 1px solid #BFD9CC;
   border-radius: var(--radius);
   background: var(--primary-soft);
   font-size: 13px;
@@ -107,12 +107,12 @@ const sampleSummary = computed(() => {
   gap: 5px 10px;
   margin: 8px 0 0;
   padding-top: 8px;
-  border-top: 1px solid #dbeafe;
+  border-top: 1px solid #DDE2DE;
 }
 dt { color: var(--text-secondary); white-space: nowrap; }
 dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .draft-title { font-weight: 600; color: var(--text); }
-.draft-price { font-weight: 600; color: #e11d48; }
+.draft-price { font-weight: 600; background:#FFD447;color:#3A2E00;padding:1px 8px;border-radius:4px 8px 8px 4px; }
 .draft-desc { white-space: pre-wrap; color: var(--text); }
 .draft-meta {
   margin: 7px 0 0;

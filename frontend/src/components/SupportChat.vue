@@ -841,7 +841,7 @@ syncUser()
   position: fixed;
   right: 20px;
   bottom: calc(20px + env(safe-area-inset-bottom, 0px));
-  z-index: 50;
+  z-index: 190;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -861,7 +861,7 @@ syncUser()
   position: fixed;
   right: 20px;
   bottom: 20px;
-  z-index: 60;
+  z-index: 200;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;

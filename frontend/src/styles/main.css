@@ -1282,3 +1282,78 @@ textarea {
 .notification-item:not(.is-clickable) { cursor: default; }
 .notification-item.is-clickable { cursor: pointer; }
 .notification-item.is-clickable:hover .product-title { text-decoration: underline; }
+
+/* ===== 2026-12-17 美化：黑板绿 + 价签黄（Claude 方案，不加 UI 库） ===== */
+:root{
+  --bg:#F3F5F2; --surface:#FFFFFF; --surface-muted:#EDF2EE;
+  --text:#1C2421; --text-secondary:#5C6660; --border:#DDE2DE;
+  --primary:#1F6F54; --primary-hover:#185A44; --primary-soft:#E3F0EA;
+  --price:#FFD447; --price-text:#3A2E00;
+  --success:#1F6F54; --success-soft:#E3F0EA;
+  --danger:#C0362C; --danger-soft:#FBEAE8;
+  --radius:12px; --shadow:0 1px 2px rgba(28,36,33,.05);
+}
+body{background:linear-gradient(180deg,#EAF1EC 0,#F3F5F2 220px)}
+.site-header{background:rgba(255,255,255,.92);backdrop-filter:blur(8px);z-index:100;border-bottom:2px solid var(--primary)}
+.brand{color:var(--primary);letter-spacing:.02em}
+.brand::before{content:"♻";display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;background:var(--primary);color:var(--price);font-size:16px}
+.nav-link.router-link-active{background:var(--primary);color:#fff}
+.nav-link-publish{background:var(--price);color:var(--price-text)}
+.nav-link-publish:hover,.nav-link-publish.router-link-active{background:#F2C62E;color:var(--price-text);box-shadow:none}
+.page-title{font-size:24px;color:var(--text)}
+.page-title::after{content:"";display:block;width:44px;height:4px;margin-top:6px;border-radius:2px;background:var(--price)}
+.btn{border-radius:8px;font-weight:600;min-height:40px}
+.btn-primary{background:var(--primary)}
+.btn-primary:hover:not(:disabled){background:var(--primary-hover)}
+.btn-outline:hover:not(:disabled){border-color:var(--primary);color:var(--primary);background:var(--primary-soft)}
+.form-input,.form-select,.form-textarea{border-radius:8px}
+.form-input:focus,.form-select:focus,.form-textarea:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(31,111,84,.16)}
+.card{border-radius:var(--radius);box-shadow:var(--shadow)}
+.filter-chip{border-radius:999px;font-weight:600}
+.filter-chip.active{background:var(--primary);border-color:var(--primary)}
+.search-bar .form-input{border-radius:999px;padding-left:16px}
+.search-bar .btn{border-radius:999px}
+/* 商品卡片：1:1 图 + 价签 */
+.product-grid{grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:18px}
+.product-card{padding:12px;border-top:1px solid var(--border);border-radius:var(--radius);gap:8px}
+.product-card:hover{transform:translateY(-3px);border-color:var(--primary);box-shadow:0 8px 20px rgba(31,111,84,.14)}
+.product-card .product-media{aspect-ratio:1/1;border-radius:10px;margin-bottom:4px;background:var(--surface-muted)}
+.product-media img{object-fit:cover}
+.price-text,.detail-price{display:inline-block;background:var(--price);color:var(--price-text);padding:2px 10px 2px 8px;border-radius:4px 10px 10px 4px;font-weight:800;position:relative}
+.price-text{font-size:18px}
+.detail-price{font-size:26px;padding:4px 14px 4px 10px}
+.product-card-bottom{border-top:1px dashed var(--border)}
+.badge-on-sale{background:var(--primary);color:#fff}
+.badge-category{background:var(--primary-soft);color:var(--primary)}
+/* 详情 */
+.detail-card-wide{max-width:1080px}
+.detail-sidebar{position:sticky;top:84px}
+.product-media--detail{aspect-ratio:1/1;max-height:none;border-radius:12px}
+.product-media--detail img{object-fit:cover}
+.seller-avatar{background:var(--primary);color:var(--price)}
+/* 登录/注册品牌卡 */
+.auth-wrapper{max-width:440px;margin:40px auto;padding:32px 28px;border-top:6px solid var(--primary);position:relative;overflow:hidden}
+.auth-wrapper::before{content:"旧物新主 · 让闲置找到新主人";display:block;text-align:center;font-weight:700;color:var(--primary);background:var(--primary-soft);margin:-32px -28px 20px;padding:14px;font-size:15px;letter-spacing:.06em}
+.auth-wrapper .page-header{justify-content:center;text-align:center}
+.auth-wrapper .page-title::after{margin-left:auto;margin-right:auto}
+.auth-wrapper .btn-primary{width:100%;min-height:46px;font-size:15px}
+/* 发布页 */
+.image-upload .product-media{aspect-ratio:1/1;border:2px dashed var(--border);border-radius:12px}
+.image-picker:focus-within{outline-color:var(--primary)}
+/* 列表一致性 */
+.record-item,.favorite-card{border-radius:var(--radius)}
+.empty-state{color:var(--text-secondary)}
+.tab-btn.active{background:var(--primary);color:#fff}
+/* 层级：确认弹窗 > 客服抽屉(200) > 导航(100) */
+.confirm-backdrop{z-index:300;background:rgba(28,36,33,.5)}
+.confirm-dialog{border-radius:14px;border-top:5px solid var(--price)}
+@media (max-width:640px){
+  .product-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .product-card{padding:10px}
+  .product-desc{display:none}
+  .price-text{font-size:16px}
+  .detail-sidebar{position:static}
+  .form-input,.form-select,.form-textarea{font-size:16px}
+  .auth-wrapper{margin:16px auto;padding:24px 18px}
+  .auth-wrapper::before{margin:-24px -18px 16px}
+}

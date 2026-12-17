@@ -117,15 +117,21 @@ public class DemoSeedRunner implements CommandLineRunner {
                     product(buyer.getId(), "文具办公", "无线演示翻页笔", "48.00", 1, "九成新，接收器齐全，按键正常，校内面交。")
             );
         // 只检查两个演示账号名下的标题，避免用户自建商品阻止补种；演示账号内标题唯一可保证升级幂等。
-        List<String> existingDemoTitles = new ArrayList<>(products.selectList(new LambdaQueryWrapper<Product>()
+        java.util.Map<String, Product> existingByTitle = new java.util.HashMap<>();
+        products.selectList(new LambdaQueryWrapper<Product>()
                         .in(Product::getSellerId, seller.getId(), buyer.getId()))
-                .stream().map(Product::getTitle).toList());
+                .forEach(p -> existingByTitle.putIfAbsent(p.getTitle(), p));
         int insertedProducts = 0;
         for (Product example : examples) {
-            if (!existingDemoTitles.contains(example.getTitle())) {
+            Product existing = existingByTitle.get(example.getTitle());
+            if (existing == null) {
                 products.insert(example);
-                existingDemoTitles.add(example.getTitle());
+                existingByTitle.put(example.getTitle(), example);
                 insertedProducts++;
+            } else if (existing.getImageUrl() == null || existing.getImageUrl().isBlank()) {
+                // 存量演示商品补演示图（前端静态资源，来源见 frontend/public/demo-images/credits.json）
+                existing.setImageUrl(example.getImageUrl());
+                products.updateById(existing);
             }
         }
         log.info("DEMO SEED: inserted {} missing example products ({} configured)", insertedProducts, examples.size());
@@ -164,7 +170,40 @@ public class DemoSeedRunner implements CommandLineRunner {
         Product p = new Product();
         p.setSellerId(sellerId); p.setCategory(category); p.setTitle(title); p.setDescription(description);
         p.setPrice(new BigDecimal(price)); p.setStock(stock); p.setStatus("ON_SALE");
+        p.setImageUrl(demoImage(title, category));
         return p;
+    }
+
+    // 演示图：frontend/public/demo-images/*.jpg（Openverse CC 可商用图，出处见 credits.json）
+    private static String demoImage(String title, String category) {
+        String[][] rules = {
+            {"耳机", "headphones"}, {"键盘", "keyboard"}, {"显示器", "monitor"}, {"鼠标", "mouse"},
+            {"音箱", "speaker"}, {"三脚架", "tripod"}, {"硬盘", "hard-drive"}, {"手环", "smartwatch"},
+            {"散热支架", "laptop-stand"}, {"快充头", "charger"}, {"内胆包", "laptop-bag"}, {"扩展坞", "usb-hub"},
+            {"台灯", "desk-lamp"}, {"阅读灯", "reading-light"}, {"自行车", "bicycle"}, {"篮球护膝", "knee-pad"},
+            {"篮球", "basketball"}, {"足球", "football"}, {"羽毛球", "badminton"}, {"网球", "tennis"},
+            {"哑铃", "dumbbell"}, {"瑜伽垫", "yoga-mat"}, {"拉力带", "resistance-band"}, {"头盔", "helmet"},
+            {"跳绳", "jump-rope"}, {"折叠椅", "camping-chair"}, {"防潮垫", "picnic-mat"},
+            {"收纳箱", "storage-box"}, {"压缩袋", "vacuum-bag"}, {"晾衣架", "clothes-rack"}, {"挂钩", "hook-rack"},
+            {"电热水壶", "kettle"}, {"加湿器", "humidifier"}, {"饭盒", "lunch-box"}, {"小桌板", "bed-table"},
+            {"洗漱包", "toiletry-bag"}, {"插线板", "power-strip"}, {"电风扇", "fan"},
+            {"羽绒服", "winter-coat"}, {"外套", "winter-coat"}, {"开衫", "sweater"}, {"围巾", "scarf"},
+            {"帆布", "sneakers"}, {"斜挎", "crossbody-bag"}, {"书包", "backpack"}, {"双肩包", "backpack"},
+            {"计算器", "calculator"}, {"打印机", "printer"}, {"收纳架", "desk-organizer"},
+            {"笔记本", "notebook"}, {"翻页笔", "presentation-remote"},
+            {"笔记", "notebook"}, {"真题", "book-open"}, {"词汇", "book-open"}
+        };
+        for (String[] rule : rules) {
+            if (title.contains(rule[0])) return "/demo-images/" + rule[1] + ".jpg";
+        }
+        return switch (category) {
+            case "教材书籍" -> "/demo-images/books.jpg";
+            case "数码电子" -> "/demo-images/keyboard.jpg";
+            case "运动户外" -> "/demo-images/basketball.jpg";
+            case "服饰鞋包" -> "/demo-images/backpack.jpg";
+            case "文具办公" -> "/demo-images/notebook.jpg";
+            default -> "/demo-images/storage-box.jpg";
+        };
     }
 
     private static WantBuy wantBuy(Long buyerId, String category, String keywords, String budget) {
