@@ -1,5 +1,5 @@
 <template>
-  <section class="detail-card-wide">
+  <section class="detail-card-wide" :class="{ 'has-action-bar': product && !isSeller }">
     <div style="margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
       <RouterLink to="/products" class="btn btn-outline btn-sm">← 返回商品广场</RouterLink>
       <RouterLink v-if="isSeller" to="/my-products" class="btn btn-outline btn-sm">
@@ -123,7 +123,7 @@
               当前商品非在售状态或库存不足，暂不可下单或发起议价。
             </p>
 
-            <div class="form-stack" style="gap: 10px;">
+            <div class="form-stack detail-action-bar">
               <button
                 type="button"
                 class="btn btn-primary"
@@ -164,7 +164,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createBargain } from '../api/bargains'
 import { addFavorite, fetchMyFavorites, removeFavorite } from '../api/favorites'
@@ -331,6 +331,18 @@ async function handleCreateBargain() {
     bargaining.value = false
   }
 }
+
+// 手机端底部操作栏存在时，给 body 打标记，CSS 据此把客服 FAB 抬到栏上方避免遮挡
+watchEffect(() => {
+  document.body.classList.toggle(
+    'detail-action-bar-page',
+    Boolean(product.value && !isSeller.value)
+  )
+})
+
+onUnmounted(() => {
+  document.body.classList.remove('detail-action-bar-page')
+})
 
 onMounted(() => loadDetail(route.params.id))
 

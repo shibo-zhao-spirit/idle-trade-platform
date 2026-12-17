@@ -97,6 +97,16 @@
 
 ## 本地启动
 
+### 一键启动（交易 + 智能客服）
+
+交易平台与智能客服 Agent 是两个独立服务，可用脚本一起启停（客服仓库默认在 `~/idle-trade-support-agent`，不在该路径时传参覆盖）：
+
+```bash
+./start-all.sh            # 依次启动交易与客服，等待健康检查后打印访问地址
+./start-all.sh /path/to/idle-trade-support-agent
+./stop-all.sh             # 停止两者，保留数据卷
+```
+
 ### Docker Compose
 
 需要 Docker 和 Docker Compose。复制环境变量文件、修改密码后启动：
