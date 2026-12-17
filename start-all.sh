@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # 一键启动旧物新主交易平台 + 智能客服 Agent
-# 用法: ./start-all.sh [客服仓库路径]   默认 ~/idle-trade-support-agent
+# 用法: ./start-all.sh [客服仓库路径]   默认 ../idle-trade-support-agent（与本仓库并排）
 set -e
 cd "$(dirname "$0")"
-SUPPORT_DIR="${1:-$HOME/idle-trade-support-agent}"
+SUPPORT_DIR="${1:-../idle-trade-support-agent}"
 
 echo "==> 启动交易平台..."
 COMPOSE_PROJECT_NAME=campus-idle-trade docker compose up -d --build
@@ -26,12 +26,12 @@ wait_port() {
 }
 
 echo "==> 等待服务就绪..."
-wait_port "交易前端" "http://localhost:${FRONTEND_PORT:-5174}/" || true
+wait_port "交易前端" "http://localhost:${FRONTEND_PORT:-5173}/" || true
 if [ -d "$SUPPORT_DIR" ]; then
   wait_port "客服后端" "http://localhost:8090/api/health" || true
 fi
 
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 echo ""
-echo "交易平台: http://${IP:-localhost}:${FRONTEND_PORT:-5174}"
+echo "交易平台: http://${IP:-localhost}:${FRONTEND_PORT:-5173}"
 echo "客服独立页: http://${IP:-localhost}:5175 （交易页右下角也可直接用）"

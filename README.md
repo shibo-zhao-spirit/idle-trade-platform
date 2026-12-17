@@ -97,27 +97,97 @@
 
 ## 本地启动
 
-### 一键启动（交易 + 智能客服）
+### 前置条件
 
-交易平台与智能客服 Agent 是两个独立服务，可用脚本一起启停（客服仓库默认在 `~/idle-trade-support-agent`，不在该路径时传参覆盖）：
+- [Docker](https://docs.docker.com/get-docker/) 与 Docker Compose v2（`docker compose version` 能输出版本号即可），并确保 Docker 已启动。
+- Git。
+- 本地空闲端口：`5173`（交易前端）、`8080`（交易后端）、`3306`（MySQL）、`6379`（Redis）、`5672`/`15672`（RabbitMQ 及管理界面）；带智能客服时另需 `5175`（客服前端）、`8090`（客服后端）、`5433`（客服 PostgreSQL）。
+- 无需本机安装 Java、Maven、Node 或 MySQL，全部在容器内运行。首次构建需拉取镜像并编译，耗时几分钟属正常。
+
+### 克隆两个仓库（并排放置）
+
+交易平台与智能客服 Agent 是两个独立仓库、独立服务。把两者克隆到同一父目录下并排放置，一键脚本默认按这个布局找客服仓库：
 
 ```bash
-./start-all.sh            # 依次启动交易与客服，等待健康检查后打印访问地址
-./start-all.sh /path/to/idle-trade-support-agent
-./stop-all.sh             # 停止两者，保留数据卷
+git clone https://github.com/shibo-zhao-spirit/idle-trade-platform.git
+git clone https://github.com/shibo-zhao-spirit/idle-trade-support-agent.git
+cd idle-trade-platform
 ```
 
-### Docker Compose
+目录结构应为：
 
-需要 Docker 和 Docker Compose。复制环境变量文件、修改密码后启动：
+```
+.
+├── idle-trade-platform/        # 本仓库
+└── idle-trade-support-agent/   # 智能客服 Agent
+```
+
+### 配置环境变量
+
+两个仓库各复制一份示例配置（本地体验可直接用默认值，正式部署请修改其中的密码与 `JWT_SECRET`）：
 
 ```bash
 cp .env.example .env
-# 修改 .env 中的 DB_PASSWORD、JWT_SECRET、MYSQL_ROOT_PASSWORD 等密码
-docker compose up --build
+cp ../idle-trade-support-agent/.env.example ../idle-trade-support-agent/.env
 ```
 
-启动后浏览器访问 <http://localhost:5173>。前端由 Nginx 提供静态页面，并将同源 `/api` 请求反向代理到 `app:8080`。修改前端代码后需重新运行 `docker compose up --build` 以重建镜像；容器版占用 `5173` 端口，不要与本地 `npm run dev` 同时启动。可通过 `FRONTEND_PORT` 修改容器版映射到主机的端口。
+客服默认 `LLM_MODE=mock`，无需任何 API Key 即可体验；接真实模型时在客服的 `.env` 中改 `LLM_MODE=real` 并填写 `LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY`。
+
+### 一键启动（交易 + 智能客服）
+
+在交易仓库根目录执行：
+
+```bash
+chmod +x start-all.sh stop-all.sh
+./start-all.sh
+```
+
+脚本依次构建并启动交易平台与智能客服，等待健康检查通过后打印访问地址。客服仓库不在并排位置时传参覆盖：`./start-all.sh /path/to/idle-trade-support-agent`。
+
+启动后访问：
+
+| 入口 | 地址 |
+| --- | --- |
+| 交易平台 | <http://localhost:5173> |
+| 智能客服独立页 | <http://localhost:5175>（交易页右下角「智能客服」也可直接用） |
+| 交易后端 API | <http://localhost:8080> |
+| 客服后端健康检查 | <http://localhost:8090/api/health> |
+| RabbitMQ 管理界面 | <http://localhost:15672> |
+
+演示账号（启动时自动创建，含 66 件示例商品）：
+
+| 账号 | 密码 | 角色 |
+| --- | --- | --- |
+| `demo1` | `123456` | 演示卖家小林 |
+| `demo2` | `123456` | 演示买家小周 |
+
+也可以在登录页自行注册新账号。
+
+### 只启动交易平台
+
+不需要智能客服时，只起交易平台即可（右下角客服入口将不可用，其余功能正常）：
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+访问 <http://localhost:5173>。前端由 Nginx 提供静态页面，并将同源 `/api` 请求反向代理到 `app:8080`。修改前端代码后需重新运行 `docker compose up -d --build` 以重建镜像；容器版占用 `5173` 端口，不要与本地 `npm run dev` 同时启动。
+
+### 停止
+
+```bash
+./stop-all.sh    # 停止交易与客服，数据卷保留，下次启动数据还在
+```
+
+只停交易平台：`docker compose down`。如需连数据一起清空（演示数据会重新生成）：`docker compose down -v`。
+
+### 常见问题
+
+- **端口被占用**（启动报 `port is already allocated`）：交易前端端口可在 `.env` 中加 `FRONTEND_PORT=5174` 后重新启动，访问地址随之变为 <http://localhost:5174>；交易后端端口改 `SERVER_PORT`。MySQL `3306`、Redis `6379`、RabbitMQ `5672` 被本机已有服务占用时，先停掉本机对应服务，或改 `docker-compose.yml` 中对应服务的宿主机映射端口。
+- **右下角智能客服打不开/报错**：多半是客服服务没起。确认客服仓库已按上文并排克隆并复制了 `.env`，用 `./start-all.sh` 启动（只跑 `docker compose up` 只起交易）；再访问 <http://localhost:8090/api/health> 确认客服后端正常，异常时看客服目录下 `docker compose logs`。
+- **页面能开但登录/列表报错**：后端可能还在初始化，等 1–2 分钟刷新；仍异常时 `docker compose ps` 看各容器状态、`docker compose logs app` 看后端日志。
+- **改了代码没生效**：容器版需重新构建，`./start-all.sh` 或 `docker compose up -d --build`。
 
 Compose 将 `src/main/resources/db/schema.sql` 挂载到 MySQL 首次初始化目录，因此**仅在空的数据卷首次初始化时自动建表**；已有 `mysql_data` 数据卷不会再次执行该脚本。应用在 MySQL、Redis、RabbitMQ 健康后启动。服务端口：前端 `${FRONTEND_PORT:-5173}`、应用 `${SERVER_PORT:-8080}`、MySQL `3306`、Redis `6379`、RabbitMQ `5672`，管理界面 `15672`。
 
