@@ -4,7 +4,7 @@
 
 ## 架构与取舍
 
-请求经过 Bearer JWT 必需校验、用户会话归属和限流后进入手写 Agent 编排。只暴露 `query_my_orders`、`query_product`、`cancel_order` 三个工具（`scene` 只接受 `support`）。取消工具只创建短期待确认动作，单独的确认 API 才会透传 JWT 执行写操作。userId 从 JWT subject 解析后只用于本服务的会话、限流和动作绑定，平台负责 JWT 签名校验及资源鉴权。
+请求经过 Bearer JWT 签名与有效期校验（与交易服务共用 `JWT_SECRET`，两边 `.env` 必须一致；按 header alg 做 HmacSHA256/384/512 验签并校验 exp，伪造或过期返回 401）、用户会话归属和限流后进入手写 Agent 编排。只暴露 `query_my_orders`、`query_product`、`cancel_order` 三个工具（`scene` 只接受 `support`）。取消工具只创建短期待确认动作，单独的确认 API 才会透传 JWT 执行写操作。userId 取自验签通过的 JWT subject，用于本服务的会话、限流和动作绑定；调用交易接口时透传 JWT，交易服务再做资源鉴权。
 
 RAG 以标题段落切片，元数据包含文档名和片段标题，使用字符 n-gram 本地向量与余弦相似度检索。抽象为 `EmbeddingProvider` / `VectorStore` 便于替换；默认内存实现。会话写入 PostgreSQL 的 `agent_sessions` / `agent_messages` 表，和可选 pgvector 向量表共用数据库但使用不同表。`SESSION_STORE=auto` 默认快速探测数据库，失败告警并退回内存；`jdbc` 要求数据库可用，`memory` 强制内存。`/api/health` 的 `sessionStore` 表示实际后端。Compose 默认启动 pgvector PostgreSQL，以免单独再引入 MySQL 中间件；`SPRING_PROFILES_ACTIVE=pgvector` 仍只控制 RAG 向量存储，不影响会话存储。
 
@@ -38,7 +38,7 @@ curl -s http://localhost:8090/api/actions/<actionId>/confirm \
 
 ## 真实模型与环境变量
 
-`.env.example` 只有空 key/占位值。复制为 `.env` 后设置 `LLM_MODE=real`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY`。例如兼容服务可设置 `LLM_BASE_URL=https://api.deepseek.com/v1`，按服务商填写模型名和自己的 key。所有模型/交易 HTTP 调用都有超时；模型错误以 `LLM_UNAVAILABLE` 响应。
+`.env.example` 只有空 key/占位值。复制为 `.env` 后设置 `LLM_MODE=real`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY`。并把 `JWT_SECRET` 改成与交易平台 `.env` 完全一致的值。例如 DeepSeek：`LLM_BASE_URL=https://api.deepseek.com/v1`、`LLM_MODEL=deepseek-flash`，key 只填本地 `.env`，不要提交到仓库。交易接口调用设有连接/读取超时；模型调用未显式设置超时，模型错误以 `LLM_UNAVAILABLE` 响应。
 
 `EMBEDDING_DIMENSIONS` 默认 256，决定本地向量长度；更换向量后端/维度需重建向量数据。当前真实模式采用兼容 Chat Completions function calling，RAG 片段作为上下文注入；默认 embedding 仍是本地确定性 n-gram，`EmbeddingProvider` 可替换为远程 embeddings 实现。
 
@@ -68,7 +68,7 @@ export JAVA_HOME="$HOME/workspace/tools/jdk-17.0.21.1+2"; export PATH="$JAVA_HOM
 ~/.local/bin/mvn -Dmaven.repo.local="$HOME/.m2/repository" test
 ```
 
-测试使用 MockMvc 和 stubbed `TradeClient`，不依赖真实交易平台或模型。Docker Compose 默认启动 agent、前端和 pgvector PostgreSQL；会话使用该 PostgreSQL，数据卷 `pgvector-data` 保留数据。`POSTGRES_URL/USER/PASSWORD` 配置会话库和可选 pgvector 数据库。`SESSION_STORE` 支持 `auto`、`jdbc`、`memory`。`SPRING_PROFILES_ACTIVE=pgvector` 只控制 RAG 向量存储，不改变会话存储；会话存储由 `SESSION_STORE` 控制。`EMBEDDING_DIMENSIONS` 必须与向量表一致；更换维度需清空并重建表。action、限流和 usage 仍为内存态，多实例部署前需要共享这些状态。
+测试使用 MockMvc 和 stubbed `TradeClient`，不依赖真实交易平台或模型。Docker Compose 只启动 agent 和 pgvector PostgreSQL（无独立前端，入口在交易平台前端）；会话使用该 PostgreSQL，数据卷 `pgvector-data` 保留数据。`POSTGRES_URL/USER/PASSWORD` 配置会话库和可选 pgvector 数据库。`SESSION_STORE` 支持 `auto`、`jdbc`、`memory`。`SPRING_PROFILES_ACTIVE=pgvector` 只控制 RAG 向量存储，不改变会话存储；会话存储由 `SESSION_STORE` 控制。`EMBEDDING_DIMENSIONS` 必须与向量表一致；更换维度需清空并重建表。action、限流和 usage 仍为内存态，多实例部署前需要共享这些状态。
 
 旧内存及 Redis 会话属于临时态（原 TTL 为 120 分钟），不会迁移。升级后旧 `sessionId` 查询返回 404，前端 localStorage 的旧历史也不导入；新会话写入数据库，服务重启后保留。
 

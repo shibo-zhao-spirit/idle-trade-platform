@@ -6,4 +6,4 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record AgentProperties(String mode, String tradeBaseUrl, int inputMaxLength,
         int rateLimitPerMinute, int sessionMaxTurns,
         int actionTtlMinutes, int embeddingDimensions, String llmBaseUrl,
-        String llmModel, String llmApiKey) { }
+        String llmModel, String llmApiKey, String jwtSecret) { }

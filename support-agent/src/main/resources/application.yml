@@ -23,3 +23,4 @@ agent:
   llm-base-url: ${LLM_BASE_URL:https://api.openai.com/v1}
   llm-model: ${LLM_MODEL:gpt-4o-mini}
   llm-api-key: ${LLM_API_KEY:}
+  jwt-secret: ${JWT_SECRET:local-development-secret-key-change-before-use-123456}

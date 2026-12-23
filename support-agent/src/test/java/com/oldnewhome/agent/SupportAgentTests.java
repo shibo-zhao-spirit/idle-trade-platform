@@ -58,9 +58,9 @@ class SupportAgentTests {
   ChatResponse product=chat.chat(new ChatRequest(null,"查询商品 3 库存"),alice);assertNotNull(product.toolResult());
  }
  @Test void mockConversationSseAndRateLimitResponse() throws Exception {
-  mvc.perform(post("/api/chat").header("Authorization","Bearer a.b.c").contentType("application/json").content("{\"message\":\"待支付订单多久会超时？\"}"))
+  mvc.perform(post("/api/chat").header("Authorization",TestTokens.bearer("1")).contentType("application/json").content("{\"message\":\"待支付订单多久会超时？\"}"))
     .andExpect(status().isOk()).andExpect(jsonPath("$.data.mock").value(true)).andExpect(jsonPath("$.data.citations[0].document").exists());
-  mvc.perform(post("/api/chat/stream").header("Authorization","Bearer a.b.c").contentType("application/json").content("{\"message\":\"信用分规则？\"}"))
+  mvc.perform(post("/api/chat/stream").header("Authorization",TestTokens.bearer("1")).contentType("application/json").content("{\"message\":\"信用分规则？\"}"))
     .andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString("event:delta"))).andExpect(content().string(org.hamcrest.Matchers.containsString("event:done")));
  }
 }

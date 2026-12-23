@@ -18,7 +18,7 @@ import static org.mockito.Mockito.*;
 
 class ToolBoundaryTests {
  @Test void modelToolOutsideWhitelistIsRejectedBeforeTradeCall() throws Exception {
-  AgentProperties props=new AgentProperties("real","",2000,100,12,5,256,"","model","api-key");
+  AgentProperties props=new AgentProperties("real","",2000,100,12,5,256,"","model","api-key","test-secret-key-at-least-32-bytes-long!!");
   RagService rag=mock(RagService.class);EmbeddingProvider embedding=mock(EmbeddingProvider.class);TradeClient trade=mock(TradeClient.class);ActionService actions=mock(ActionService.class);SessionService sessions=mock(SessionService.class);UsageService usage=mock(UsageService.class);OpenAiClient llm=mock(OpenAiClient.class);ObjectMapper mapper=new ObjectMapper();
   Session session=new Session("s","u","support");when(sessions.newSession(any(),eq("support"))).thenReturn(session);when(rag.search(anyString(),anyInt())).thenReturn(List.of());
   var call=JsonNodeFactory.instance.objectNode().put("id","call");call.putObject("function").put("name","delete_user").put("arguments","{}");var response=JsonNodeFactory.instance.objectNode();response.putArray("choices").addObject().putObject("message").putArray("tool_calls").add(call);when(llm.chat(anyList(),eq("support"))).thenReturn(response);
@@ -27,7 +27,7 @@ class ToolBoundaryTests {
   assertEquals("TOOL_NOT_ALLOWED",error.code());verifyNoInteractions(trade);
  }
  @Test void secondModelRequestContainsProtocolCompliantToolMessages() throws Exception {
-  AgentProperties props=new AgentProperties("real","",2000,100,12,5,256,"","model","api-key");
+  AgentProperties props=new AgentProperties("real","",2000,100,12,5,256,"","model","api-key","test-secret-key-at-least-32-bytes-long!!");
   RagService rag=mock(RagService.class);EmbeddingProvider embedding=mock(EmbeddingProvider.class);TradeClient trade=mock(TradeClient.class);ActionService actions=mock(ActionService.class);SessionService sessions=mock(SessionService.class);UsageService usage=mock(UsageService.class);OpenAiClient llm=mock(OpenAiClient.class);ObjectMapper mapper=new ObjectMapper();
   Session session=new Session("s","u","support");when(sessions.newSession(any(),eq("support"))).thenReturn(session);when(rag.search(anyString(),anyInt())).thenReturn(List.of());
   var call=JsonNodeFactory.instance.objectNode().put("id","call_123");call.put("type","function");call.putObject("function").put("name","query_my_orders").put("arguments","{}");var response=JsonNodeFactory.instance.objectNode();response.putArray("choices").addObject().putObject("message").putArray("tool_calls").add(call);
