@@ -1,6 +1,6 @@
 <template>
   <template v-if="!hiddenRoute">
-    <button v-if="!open" type="button" class="sc-fab" @click="openChat('support')">
+    <button v-if="!open" type="button" class="sc-fab" @click="openChat()">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
            stroke-width="2" stroke-linejoin="round" aria-hidden="true">
         <path d="M4 5h16v11H9l-5 4z" />
@@ -88,12 +88,6 @@
             <div v-for="m in current.messages" :key="m.id" class="sc-row" :class="m.role">
               <div class="sc-msg">
                 <p v-if="m.text" class="sc-bubble">{{ m.text }}</p>
-                <SellerDraftCard
-                  v-for="(draftItem, index) in m.drafts"
-                  :key="`draft-${index}`"
-                  :draft="draftItem"
-                  @apply="applySellerDraft"
-                />
                 <ToolResultCard
                   v-for="(item, index) in m.toolResults"
                   :key="index"
@@ -105,10 +99,7 @@
 
                 <div v-if="m.pendingAction" class="sc-note">
                   <template v-if="m.pendingAction.state === 'waiting'">
-                    <p v-if="isManualPublishOnly(m.pendingAction, scene)" class="sc-manual-tip">
-                      请在发布页核对表单后手动点击「确认发布」发布（有草稿卡片时可先点「填入发布表单」，避免与表单发布双写）。
-                    </p>
-                    <button v-else type="button" class="sc-text-btn" @click="current.dialogId = m.id">
+                    <button type="button" class="sc-text-btn" @click="current.dialogId = m.id">
                       查看待确认的取消操作
                     </button>
                   </template>
@@ -153,7 +144,7 @@
     </section>
 
     <ConfirmActionDialog
-      v-if="open && dialogMessage && !isManualPublishOnly(dialogMessage.pendingAction, scene)"
+      v-if="open && dialogMessage"
       :key="dialogMessage.id"
       :action="dialogMessage.pendingAction"
       :busy="confirming"
@@ -177,18 +168,8 @@ import {
   streamChat
 } from '../api/agent'
 import { getToken, getUser } from '../utils/storage'
-import {
-  OPEN_SELLER_ASSISTANT_EVENT,
-  SELLER_DRAFT_EVENT,
-  extractSellerDraft,
-  filterSessionsByScene,
-  getActionKind,
-  isSameDraft,
-  normalizeScene
-} from '../utils/sellerDraft'
 import CitationList from './support/CitationList.vue'
 import ToolResultCard from './support/ToolResultCard.vue'
-import SellerDraftCard from './support/SellerDraftCard.vue'
 import ConfirmActionDialog from './support/ConfirmActionDialog.vue'
 
 const SCENE_META = {
@@ -202,17 +183,6 @@ const SCENE_META = {
       { label: '帮我取消待支付订单', message: '帮我取消待支付订单' }
     ],
     placeholder: 'Enter 发送，Shift+Enter 换行'
-  },
-  seller: {
-    title: '卖家助手',
-    emptyText:
-      '可以帮你写商品标题与描述、给出建议定价、查在售商品。生成内容填入发布表单后，需你核对并手动点击「确认发布」，不会自动发布。',
-    chips: [
-      { label: '帮我写商品描述', message: '帮我生成商品文案（标题描述）' },
-      { label: '这个定价多少合适', message: '这个定价多少合适？请给建议价和价格参考' },
-      { label: '查我的在售商品', message: '查我的在售商品（我的商品列表）' }
-    ],
-    placeholder: '描述商品成色、配件、原价或提问，Enter 发送，Shift+Enter 换行'
   }
 }
 const ACTION_LABELS = { confirmed: '已确认取消', expired: '确认已过期，请重新发起', used: '该操作已执行过' }
@@ -243,8 +213,7 @@ const open = ref(false)
 const scene = ref('support')
 const userId = ref(null)
 const sceneStates = reactive({
-  support: createSceneState(null),
-  seller: createSceneState(null)
+  support: createSceneState(null)
 })
 const creatingSession = ref(false)
 const deletingId = ref('')
@@ -321,26 +290,18 @@ function normalizeToolResult(raw) {
   return { tool: '', result: obj }
 }
 
-function isManualPublishOnly(pendingAction, targetScene = scene.value) {
-  if (!pendingAction) return false
-  const kind =
-    pendingAction.actionKind && pendingAction.actionKind !== 'unknown'
-      ? pendingAction.actionKind
-      : getActionKind(pendingAction, targetScene)
-  return kind === 'publish' || (targetScene === 'seller' && kind !== 'cancel')
-}
 
 function pendingActionStatusText(pendingAction) {
   if (!pendingAction) return ''
   if (pendingAction.state === 'confirmed') {
-    return isManualPublishOnly(pendingAction, scene.value) ? '已确认发布' : '已确认取消'
+    return '已确认取消'
   }
   return ACTION_LABELS[pendingAction.state] || '该操作已处理'
 }
 
 function mapPendingFromHistory(m, targetScene = scene.value) {
   const status = m.pendingActionStatus
-  const actionKind = getActionKind(m.pendingAction, targetScene)
+  const actionKind = 'cancel'
   if (status && status !== 'PENDING') {
     return {
       actionId: m.pendingAction?.actionId || '',
@@ -355,8 +316,7 @@ function mapPendingFromHistory(m, targetScene = scene.value) {
     return {
       actionId: m.pendingAction.actionId,
       summary:
-        m.pendingAction.summary ||
-        (actionKind === 'publish' ? '确认发布该商品？' : '确定取消这笔订单吗？'),
+        m.pendingAction.summary || '确定取消这笔订单吗？',
       expiresAt: m.pendingAction.expiresAt,
       actionKind,
       state: 'waiting',
@@ -371,15 +331,11 @@ function mapHistoryMessages(rawList, targetScene = scene.value) {
     if (m.role === 'user') {
       return newMessage('user', { id: m.id ?? undefined, text: m.content || '' })
     }
-    const draft =
-      extractSellerDraft(m.toolResult) ||
-      (m.draft || m.productDraft ? extractSellerDraft(m) : null)
-    const toolNorm = draft ? null : normalizeToolResult(m.toolResult)
+    const toolNorm = normalizeToolResult(m.toolResult)
     return newMessage('assistant', {
       id: m.id ?? undefined,
       text: m.content || '',
       citations: Array.isArray(m.citations) ? m.citations : [],
-      drafts: draft ? [draft] : [],
       toolResults: toolNorm ? [toolNorm] : [],
       pendingAction: mapPendingFromHistory(m, targetScene)
     })
@@ -392,12 +348,9 @@ function syncUser() {
   stopStream()
   sceneStates.support.listSeq++
   sceneStates.support.detailSeq++
-  sceneStates.seller.listSeq++
-  sceneStates.seller.detailSeq++
   userId.value = id
   scene.value = 'support'
   sceneStates.support = createSceneState(id)
-  sceneStates.seller = createSceneState(id)
   creatingSession.value = false
   deletingId.value = ''
   confirming.value = false
@@ -409,18 +362,13 @@ function syncUser() {
   return true
 }
 
-function openChat(targetScene = 'support') {
+function openChat() {
   syncUser()
   if (userId.value == null) {
     router.push({ path: '/login', query: { redirect: route.fullPath } })
     return
   }
-  const nextScene = normalizeScene(targetScene)
-  if (sending.value && scene.value !== nextScene) {
-    open.value = true
-    return
-  }
-  scene.value = nextScene
+  const nextScene = 'support'
   open.value = true
   getHealth()
     .then((data) => { mode.value = data?.mode || '' })
@@ -452,7 +400,9 @@ async function loadSessions(targetScene = scene.value, { autoSelectRecent = fals
   try {
     const list = await listSessions(targetScene)
     if (seq !== st.listSeq || st !== sceneStates[targetScene]) return
-    st.sessions = filterSessionsByScene(list, targetScene)
+    st.sessions = (Array.isArray(list) ? list : []).filter(
+      (s) => !s?.scene || s.scene === 'support'
+    )
     st.loadedInitialSession = true
     if (autoSelectRecent && st.sessions.length > 0 && !st.sessionId && !st.messages.length) {
       await selectSession(st.sessions[0].id, targetScene)
@@ -472,7 +422,9 @@ async function refreshSessionsQuietly(targetScene = scene.value) {
   try {
     const list = await listSessions(targetScene)
     if (seq !== st.listSeq || st !== sceneStates[targetScene]) return
-    st.sessions = filterSessionsByScene(list, targetScene)
+    st.sessions = (Array.isArray(list) ? list : []).filter(
+      (s) => !s?.scene || s.scene === 'support'
+    )
     st.sessionsError = ''
   } catch {
     // 静默刷新失败不打断当前对话，可在历史面板重试
@@ -594,7 +546,6 @@ function newMessage(role, fields = {}) {
     error: '',
     needLogin: false,
     citations: [],
-    drafts: [],
     toolResults: [],
     pendingAction: null,
     ...fields
@@ -650,12 +601,6 @@ function fail(reply, code, message) {
   reply.error = reply.needLogin ? '登录已失效，请重新登录' : message || '客服暂时无法回复，请稍后再试'
 }
 
-function pushDraftUnique(reply, draft) {
-  if (!draft) return
-  if (!reply.drafts.some((item) => isSameDraft(item, draft))) {
-    reply.drafts.push(draft)
-  }
-}
 
 function applyEvent(targetState, targetScene, reply, type, data, streamState) {
   if (type === 'delta') {
@@ -664,12 +609,7 @@ function applyEvent(targetState, targetScene, reply, type, data, streamState) {
     reply.citations = data.citations || []
   } else if (type === 'tool_result') {
     streamState.gotTool = true
-    const draft = extractSellerDraft(data)
-    if (draft) {
-      pushDraftUnique(reply, draft)
-    } else {
-      reply.toolResults.push({ tool: data?.tool || '', result: data?.result ?? data })
-    }
+    reply.toolResults.push({ tool: data?.tool || '', result: data?.result ?? data })
   } else if (type === 'pending_action') {
     setPending(targetState, targetScene, reply, data)
   } else if (type === 'error') {
@@ -680,18 +620,11 @@ function applyEvent(targetState, targetScene, reply, type, data, streamState) {
     else if (!reply.text && data.reply) reply.text = data.reply
     if (!reply.citations.length) reply.citations = data.citations || []
     if (!streamState.gotTool && data.toolResult != null) {
-      const trDraft = extractSellerDraft(data.toolResult)
-      if (trDraft) {
-        pushDraftUnique(reply, trDraft)
-      } else {
-        const t = data.toolResult
-        reply.toolResults.push(
-          t.result !== undefined ? { tool: t.tool || '', result: t.result } : { tool: '', result: t }
-        )
-      }
+      const t = data.toolResult
+      reply.toolResults.push(
+        t.result !== undefined ? { tool: t.tool || '', result: t.result } : { tool: '', result: t }
+      )
     }
-    const doneDraft = extractSellerDraft(data)
-    if (doneDraft) pushDraftUnique(reply, doneDraft)
     if (data.pendingAction) setPending(targetState, targetScene, reply, data.pendingAction)
     reply.status = 'done'
   }
@@ -700,20 +633,16 @@ function applyEvent(targetState, targetScene, reply, type, data, streamState) {
 
 function setPending(targetState, targetScene, reply, action) {
   if (!action?.actionId || reply.pendingAction?.actionId === action.actionId) return
-  const actionKind = getActionKind(action, targetScene)
+  const actionKind = 'cancel'
   reply.pendingAction = {
     actionId: action.actionId,
-    summary: action.summary || (actionKind === 'publish' ? '确认发布该商品？' : '确定取消这笔订单吗？'),
+    summary: action.summary || '确定取消这笔订单吗？',
     expiresAt: action.expiresAt,
     actionKind,
     state: 'waiting',
     error: ''
   }
-  if (
-    !isManualPublishOnly(reply.pendingAction, targetScene) &&
-    targetScene === scene.value &&
-    targetState === sceneStates[scene.value]
-  ) {
+  if (targetScene === scene.value && targetState === sceneStates[scene.value]) {
     targetState.dialogId = reply.id
   }
 }
@@ -726,9 +655,6 @@ function stopStream() {
   sceneStates.support.messages.forEach((m) => {
     if (m.status === 'streaming') m.status = 'stopped'
   })
-  sceneStates.seller.messages.forEach((m) => {
-    if (m.status === 'streaming') m.status = 'stopped'
-  })
 }
 
 async function confirmPending() {
@@ -736,7 +662,6 @@ async function confirmPending() {
   const targetScene = scene.value
   const st = sceneStates[targetScene]
   if (!message || confirming.value || syncUser()) return
-  if (isManualPublishOnly(message.pendingAction, targetScene)) return
   const action = message.pendingAction
 
   confirming.value = true
@@ -768,15 +693,6 @@ async function confirmPending() {
   }
 }
 
-function applySellerDraft(draft) {
-  if (!draft) return
-  window.dispatchEvent(new CustomEvent(SELLER_DRAFT_EVENT, { detail: { ...draft } }))
-  open.value = false
-}
-
-function handleOpenSellerAssistant() {
-  openChat('seller')
-}
 
 function onEnter(event) {
   if (event.shiftKey || event.isComposing || event.keyCode === 229) return
@@ -820,16 +736,12 @@ watch(open, (value) => {
 })
 onMounted(() => {
   window.addEventListener('storage', syncUser)
-  window.addEventListener(OPEN_SELLER_ASSISTANT_EVENT, handleOpenSellerAssistant)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('storage', syncUser)
-  window.removeEventListener(OPEN_SELLER_ASSISTANT_EVENT, handleOpenSellerAssistant)
   clearInterval(authTimer)
   sceneStates.support.listSeq++
   sceneStates.support.detailSeq++
-  sceneStates.seller.listSeq++
-  sceneStates.seller.detailSeq++
   controller?.abort()
 })
 
@@ -1033,15 +945,6 @@ syncUser()
 }
 .user .sc-bubble { border-color: var(--primary); background: var(--primary); color: #fff; }
 .sc-note { margin: 0; color: var(--text-secondary); font-size: 13px; }
-.sc-manual-tip {
-  margin: 0;
-  padding: 7px 10px;
-  border-radius: var(--radius);
-  background: var(--warning-soft);
-  color: var(--warning);
-  font-size: 12px;
-  line-height: 1.5;
-}
 .sc-generating { animation: sc-pulse 1.4s ease-in-out infinite; }
 @keyframes sc-pulse { 50% { opacity: 0.4; } }
 .sc-error {

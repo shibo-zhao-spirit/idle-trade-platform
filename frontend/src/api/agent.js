@@ -67,8 +67,8 @@ async function requestJson(path, options = {}) {
   return body.data
 }
 
-function normalizeScene(scene) {
-  return scene === 'seller' ? 'seller' : 'support'
+function normalizeScene() {
+  return 'support'
 }
 
 export const listSessions = (scene = 'support') =>

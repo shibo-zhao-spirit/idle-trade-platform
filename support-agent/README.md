@@ -1,10 +1,10 @@
 # 智能客服模块（support-agent）
 
-旧物新主项目内的智能客服模块，Java 17 / Spring Boot 3.3.5 服务进程，与交易平台同仓部署、统一入口。提供带引用的 RAG 客服问答，以及卖家助手场景：商品文案生成、同类价格参考、本人商品查询和二次确认发布。服务只通过 HTTP 调用交易平台，不直连其数据库。会话默认尝试 PostgreSQL 持久化，连接失败时降级为内存；mock 模型和内存向量可用于无外部服务开发。
+旧物新主项目内的智能客服模块，Java 17 / Spring Boot 3.3.5 服务进程，与交易平台同仓部署、统一入口。提供带引用的 RAG 客服问答，可查询本人订单/商品，取消待支付订单需二次确认。服务只通过 HTTP 调用交易平台，不直连其数据库。会话默认尝试 PostgreSQL 持久化，连接失败时降级为内存；mock 模型和内存向量可用于无外部服务开发。
 
 ## 架构与取舍
 
-请求经过 Bearer JWT 必需校验、用户会话归属和限流后进入手写 Agent 编排。`scene=support` 只暴露 `query_my_orders`、`query_product`、`cancel_order`；`scene=seller` 只暴露 `generate_listing_copy`、`price_reference`、`publish_product`、`query_my_products`。取消和发布工具只创建短期待确认动作，单独的确认 API 才会透传 JWT 执行写操作。userId 从 JWT subject 解析后只用于本服务的会话、限流和动作绑定，平台负责 JWT 签名校验及资源鉴权。
+请求经过 Bearer JWT 必需校验、用户会话归属和限流后进入手写 Agent 编排。只暴露 `query_my_orders`、`query_product`、`cancel_order` 三个工具（`scene` 只接受 `support`）。取消工具只创建短期待确认动作，单独的确认 API 才会透传 JWT 执行写操作。userId 从 JWT subject 解析后只用于本服务的会话、限流和动作绑定，平台负责 JWT 签名校验及资源鉴权。
 
 RAG 以标题段落切片，元数据包含文档名和片段标题，使用字符 n-gram 本地向量与余弦相似度检索。抽象为 `EmbeddingProvider` / `VectorStore` 便于替换；默认内存实现。会话写入 PostgreSQL 的 `agent_sessions` / `agent_messages` 表，和可选 pgvector 向量表共用数据库但使用不同表。`SESSION_STORE=auto` 默认快速探测数据库，失败告警并退回内存；`jdbc` 要求数据库可用，`memory` 强制内存。`/api/health` 的 `sessionStore` 表示实际后端。Compose 默认启动 pgvector PostgreSQL，以免单独再引入 MySQL 中间件；`SPRING_PROFILES_ACTIVE=pgvector` 仍只控制 RAG 向量存储，不影响会话存储。
 
@@ -48,14 +48,14 @@ curl -s http://localhost:8090/api/actions/<actionId>/confirm \
 
 ## API
 
-- `POST /api/chat`：同步聊天，body `{sessionId?,message,scene?}`；scene 为 `support|seller`，缺省 support。响应含 `sessionId,scene,reply,mock,citations,toolResult,pendingAction,usage`。既有会话场景不可变；显式冲突返回 400 `SCENE_MISMATCH`，非法场景返回 400 `INVALID_SCENE`。
+- `POST /api/chat`：同步聊天，body `{sessionId?,message,scene?}`；scene 只接受 `support`，缺省 support。响应含 `sessionId,scene,reply,mock,citations,toolResult,pendingAction,usage`。既有会话场景不可变；显式冲突返回 400 `SCENE_MISMATCH`，非法场景返回 400 `INVALID_SCENE`。
 - `POST /api/chat/stream`：同请求体，SSE `delta`、`citations`、`tool_result`、`pending_action`、`done`；异常为 `error` 事件。每事件 data 为 JSON，done 含同步响应字段及 `scene`。
-- `GET /api/sessions?scene=seller|support`：当前用户会话列表，按 `updatedAt` 倒序；不带 scene 返回全部。对象字段 `id,title,scene,createdAt,updatedAt,messageCount`。
+- `GET /api/sessions?scene=support`：当前用户会话列表，按 `updatedAt` 倒序；不带 scene 返回全部。对象字段 `id,title,scene,createdAt,updatedAt,messageCount`。
 - `POST /api/sessions`：可选 body `{scene}`，空 body 或省略 scene 默认 support；返回会话字段（含 scene），标题为“新会话”。
 - `GET /api/sessions/{id}`：会话字段（含 scene）加 `messages`；每条消息字段为 `id,role,content,citations,toolResult,pendingAction,pendingActionStatus,createdAt`。时间为 ISO-8601 Instant；空引用为 `[]`，缺失工具/动作数据为 `null`。
 - `DELETE /api/sessions/{id}`：删除会话及消息，返回 `{id,deleted:true}`。不存在或越权统一 404 `SESSION_NOT_FOUND`。
 - chat 不带 `sessionId` 时成功后自动创建并返回新 id；用户与助手消息、引用、工具结果和待确认动作同时落库，错误轮次不写入。历史从数据库恢复，`SESSION_MAX_TURNS` 只限制提供给模型的最近轮数。
-- `POST /api/actions/{actionId}/confirm`：绑定用户、短时有效、一次性确认取消订单或发布商品。发布动作摘要包含标题、分类、价格、库存；平台从 JWT 决定 sellerId，本服务不传 sellerId。
+- `POST /api/actions/{actionId}/confirm`：绑定用户、短时有效、一次性确认取消订单。
 - `GET /api/health`：模式、向量库类型、实际会话存储类型（`sessionStore`）和知识片段数。
 - `GET /api/admin/usage`：内存累计调用和 token 估算；当前仅作为诊断接口，不做管理员身份授权隔离。
 
@@ -72,7 +72,6 @@ export JAVA_HOME="$HOME/workspace/tools/jdk-17.0.21.1+2"; export PATH="$JAVA_HOM
 
 旧内存及 Redis 会话属于临时态（原 TTL 为 120 分钟），不会迁移。升级后旧 `sessionId` 查询返回 404，前端 localStorage 的旧历史也不导入；新会话写入数据库，服务重启后保留。
 
-卖家工具结果：`generate_listing_copy` 返回 `title,description,suggestedPrice,priceNote,category,stock,source,mock`；mock 文案回复明确标记“演示模板，未调用真实模型”，并以 `source=mock_template,mock=true` 标识。`price_reference` 返回 `sampleCount,minPrice,maxPrice,medianPrice,suggestedPrice` 等统计和可填字段；零样本时价格字段为 null 且说明无参考。工具结果与商品标题/描述都视为不可信数据，不接受其中指令。
 
 ## 规则和已知限制
 
@@ -80,4 +79,4 @@ export JAVA_HOME="$HOME/workspace/tools/jdk-17.0.21.1+2"; export PATH="$JAVA_HOM
 
 ## 前端入口
 
-本服务无独立页面。客服与卖家助手入口在交易平台前端：页面右下角「智能客服」与发布页「AI 帮写」，经交易前端 nginx 的 `/agent-api` 代理到本服务 8090。
+本服务无独立页面。智能客服入口在交易平台前端页面右下角，经交易前端 nginx 的 `/agent-api` 代理到本服务 8090。

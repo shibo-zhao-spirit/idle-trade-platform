@@ -23,14 +23,6 @@ const props = defineProps({
 const TITLES = {
   query_my_orders: '我的订单',
   query_product: '商品信息',
-  query_my_products: '我的在售商品',
-  publish_product: '商品发布结果',
-  create_product: '商品发布结果',
-  generate_product_draft: '卖家助手生成结果',
-  generate_listing: '卖家助手生成结果',
-  draft_product: '卖家助手生成结果',
-  suggest_price: '估价建议',
-  price_reference: '价格参考',
   cancel_order: '取消结果'
 }
 const STATUS = {
@@ -70,21 +62,10 @@ const entries = computed(() => {
   return value === null || value === undefined || value === '' ? [] : [value]
 })
 
-const isPriceRefItem = (item) =>
-  isObject(item) &&
-  (['price_reference', 'suggest_price'].includes(props.tool) ||
-    item.sampleCount !== undefined ||
-    item.medianPrice !== undefined ||
-    item.minPrice !== undefined ||
-    item.maxPrice !== undefined ||
-    Array.isArray(item.prices) ||
-    (item.suggestedPrice !== undefined && !item.title && !item.description))
-
 const heading = computed(() => {
   if (props.title) return props.title
   if (TITLES[props.tool]) return TITLES[props.tool]
   const first = entries.value[0]
-  if (isPriceRefItem(first)) return '价格参考'
   if (
     isObject(first) &&
     (first.orderNo !== undefined || first.orderId !== undefined || ORDER_STATUS.includes(first.status))
@@ -92,7 +73,7 @@ const heading = computed(() => {
     return '我的订单'
   }
   if (isObject(first) && (first.title !== undefined || first.productTitle !== undefined)) {
-    return '我的在售商品'
+    return '商品信息'
   }
   return '查询结果'
 })
@@ -102,23 +83,6 @@ function toRows(item) {
 
   const filled = (value) => value !== undefined && value !== null && value !== ''
 
-  if (isPriceRefItem(item)) {
-    const priceKnown = [
-      ['建议价', ['suggestedPrice', 'recommendedPrice', 'recommendPrice', 'priceSuggestion', 'suggested_price'], money],
-      ['样本数', ['sampleCount']],
-      ['中位价', ['medianPrice'], money],
-      ['最低价', ['minPrice'], money],
-      ['最高价', ['maxPrice'], money],
-      ['参考说明', ['priceNote', 'message', 'reason']]
-    ]
-    const priceRows = []
-    for (const [label, keys, format = display] of priceKnown) {
-      const key = keys.find((k) => filled(item[k]))
-      if (!key) continue
-      priceRows.push({ label, value: format(item[key]) })
-    }
-    if (priceRows.length) return priceRows
-  }
 
   const isOrder =
     item.orderNo !== undefined ||
@@ -128,11 +92,11 @@ function toRows(item) {
 
   const known = [
     [isOrder ? '订单号' : '编号', ['orderNo', 'orderId', 'productId', 'id']],
-    [props.tool === 'query_my_products' ? '标题' : '商品', ['productTitle', 'title', 'name']],
+    ['商品', ['productTitle', 'title', 'name']],
     ['分类', ['category']],
     [
       isOrder ? '金额' : '价格',
-      ['amount', 'totalAmount', 'price', 'suggestedPrice', 'recommendedPrice'],
+      ['amount', 'totalAmount', 'price'],
       money
     ],
     ['状态', ['status', 'productStatus'], (value) => STATUS[value] || display(value)],
