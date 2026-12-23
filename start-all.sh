@@ -41,4 +41,3 @@ fi
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 echo ""
 echo "交易平台: http://${IP:-localhost}:$FRONTEND_PORT"
-echo "客服独立页: http://${IP:-localhost}:5175 （交易页右下角也可直接用）"

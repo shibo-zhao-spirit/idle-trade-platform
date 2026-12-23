@@ -1,10 +1,10 @@
-# 旧物新主客服 Agent（后端）
+# 智能客服模块（support-agent）
 
-独立的 Java 17 / Spring Boot 3.3.5 微服务。提供带引用的 RAG 客服问答，以及独立的卖家助手场景：商品文案生成、同类价格参考、本人商品查询和二次确认发布。服务只通过 HTTP 调用交易平台，不直连其数据库。会话默认尝试 PostgreSQL 持久化，连接失败时降级为内存；mock 模型和内存向量可用于无外部服务开发。
+旧物新主项目内的智能客服模块，Java 17 / Spring Boot 3.3.5 服务进程，与交易平台同仓部署、统一入口。提供带引用的 RAG 客服问答，以及卖家助手场景：商品文案生成、同类价格参考、本人商品查询和二次确认发布。服务只通过 HTTP 调用交易平台，不直连其数据库。会话默认尝试 PostgreSQL 持久化，连接失败时降级为内存；mock 模型和内存向量可用于无外部服务开发。
 
 ## 架构与取舍
 
-请求经过 Bearer JWT 必需校验、用户会话归属和限流后进入手写 Agent 编排。`scene=support` 只暴露 `query_my_orders`、`query_product`、`cancel_order`；`scene=seller` 只暴露 `generate_listing_copy`、`price_reference`、`publish_product`、`query_my_products`。取消和发布工具只创建短期待确认动作，独立确认 API 才会透传 JWT 执行写操作。userId 从 JWT subject 解析后只用于本服务的会话、限流和动作绑定，平台负责 JWT 签名校验及资源鉴权。
+请求经过 Bearer JWT 必需校验、用户会话归属和限流后进入手写 Agent 编排。`scene=support` 只暴露 `query_my_orders`、`query_product`、`cancel_order`；`scene=seller` 只暴露 `generate_listing_copy`、`price_reference`、`publish_product`、`query_my_products`。取消和发布工具只创建短期待确认动作，单独的确认 API 才会透传 JWT 执行写操作。userId 从 JWT subject 解析后只用于本服务的会话、限流和动作绑定，平台负责 JWT 签名校验及资源鉴权。
 
 RAG 以标题段落切片，元数据包含文档名和片段标题，使用字符 n-gram 本地向量与余弦相似度检索。抽象为 `EmbeddingProvider` / `VectorStore` 便于替换；默认内存实现。会话写入 PostgreSQL 的 `agent_sessions` / `agent_messages` 表，和可选 pgvector 向量表共用数据库但使用不同表。`SESSION_STORE=auto` 默认快速探测数据库，失败告警并退回内存；`jdbc` 要求数据库可用，`memory` 强制内存。`/api/health` 的 `sessionStore` 表示实际后端。Compose 默认启动 pgvector PostgreSQL，以免单独再引入 MySQL 中间件；`SPRING_PROFILES_ACTIVE=pgvector` 仍只控制 RAG 向量存储，不影响会话存储。
 
@@ -78,20 +78,6 @@ export JAVA_HOME="$HOME/workspace/tools/jdk-17.0.21.1+2"; export PATH="$JAVA_HOM
 
 知识文档以已核对平台规则为准：默认 15 分钟超时可配置、已支付无退款入口、已取消订单支付回调拒绝；不会承诺退款流程或到账时间。聊天取消依赖用户确认且平台再次授权。该 MVP 的订单/商品工具和真实模型 function calling 需通过交易平台/API key 联调验证；当前工具命中采用轻量规则路由，复杂意图与中文自然语言边界需继续增强。
 
-## 前端
+## 前端入口
 
-Vue 3 对话页在 `frontend/`：登录（交易平台账号，演示 demo1/demo2 密码 123456）、SSE 流式回复、引用出处卡片、工具结果卡片、取消订单二次确认弹窗（带倒计时）。
-
-前后端一起启动（推荐）：
-
-```bash
-docker compose up -d --build   # 后端 8090 + 前端 http://localhost:5175
-```
-
-前端容器 nginx 代理：`/agent-api` → 客服后端 `agent:8090`（SSE 关缓冲），`/trade-api` → 宿主机交易平台后端 8081。本地开发也可单独跑：
-
-```bash
-cd frontend && npm install && npm run dev   # http://localhost:5173
-```
-
-开发代理：`/agent-api` → 客服后端 8090，`/trade-api` → 交易平台后端 8080（VM 上交易后端映射 8081 时改 `vite.config.js` 代理目标）。
+本服务无独立页面。客服与卖家助手入口在交易平台前端：页面右下角「智能客服」与发布页「AI 帮写」，经交易前端 nginx 的 `/agent-api` 代理到本服务 8090。

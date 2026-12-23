@@ -1,12 +1,13 @@
-# 旧物新主（二手闲置交易平台）
+# 旧物新主（二手交易与智能客服平台）
 
-面向二手闲置物品发布与交易的 Spring Boot 后端 + Vue 3 前端示例。仓库提供 REST API、基础交易闭环和 `frontend/` 前端工程。
+面向二手闲置物品发布与交易的完整项目：交易平台与智能客服同属一个项目、一个仓库。交易侧提供 REST API、基础交易闭环和 `frontend/` 前端工程；智能客服模块在 `support-agent/`，提供带引用的 RAG 问答、订单/商品工具调用与卖家助手，入口在交易页面右下角与发布页，无独立页面。
 
 ## 技术栈
 
 - Java 17、Spring Boot 3.3.5、Spring MVC、Bean Validation、Spring Security
 - MyBatis-Plus 3.5.7、MySQL 8、Redis 7、RabbitMQ 3
 - JWT（JJWT 0.12.6）、Maven、JUnit 5、Spring Boot Test、H2 测试库
+- 智能客服模块：PostgreSQL、RAG 检索与引用、工具调用白名单与二次确认、SSE 流式输出
 
 ## 功能清单
 
@@ -17,6 +18,7 @@
 - 求购发布、本人列表和关闭；新商品按分类、标题关键词及预算匹配通知。
 - 收藏商品、收藏列表、降价和售罄/下架通知；站内通知分页、未读数和标记已读。
 - 已完成订单评价，并按评价调整信用分。
+- 智能客服：规则问答附引用、无依据拒答，可查询本人订单/商品，取消待支付订单需二次确认；卖家助手生成商品文案与价格参考，填入发布页后由用户确认发布。
 
 ## 核心设计
 
@@ -101,12 +103,12 @@
 
 - [Docker](https://docs.docker.com/get-docker/) 与 Docker Compose v2（`docker compose version` 能输出版本号即可），并确保 Docker 已启动。
 - Git。
-- 本地空闲端口：`5173`（交易前端）、`8080`（交易后端）、`3306`（MySQL）、`6379`（Redis）、`5672`/`15672`（RabbitMQ 及管理界面）；带智能客服时另需 `5175`（客服前端）、`8090`（客服后端）、`5433`（客服 PostgreSQL）。
+- 本地空闲端口：`5173`（交易前端）、`8080`（交易后端）、`3306`（MySQL）、`6379`（Redis）、`5672`/`15672`（RabbitMQ 及管理界面）；智能客服另需 `8090`（客服后端）、`5433`（客服 PostgreSQL）。
 - 无需本机安装 Java、Maven、Node 或 MySQL，全部在容器内运行。首次构建需拉取镜像并编译，耗时几分钟属正常。
 
 ### 克隆仓库
 
-交易平台与智能客服 Agent 是同一仓库下的两个独立服务，客服代码在 `support-agent/` 子目录，一键脚本默认按这个布局启动：
+旧物新主是一个项目：交易平台与智能客服模块同仓部署，客服模块代码在 `support-agent/` 子目录，一键脚本默认按这个布局启动：
 
 ```bash
 git clone https://github.com/shibo-zhao-spirit/idle-trade-platform.git
@@ -118,7 +120,7 @@ cd idle-trade-platform
 ```
 .
 ├── src/、frontend/             # 交易后端与前端
-└── support-agent/              # 智能客服 Agent（独立服务）
+└── support-agent/              # 智能客服模块
 ```
 
 ### 配置环境变量
@@ -148,7 +150,6 @@ chmod +x start-all.sh stop-all.sh
 | 入口 | 地址 |
 | --- | --- |
 | 交易平台 | <http://localhost:5173> |
-| 智能客服独立页 | <http://localhost:5175>（交易页右下角「智能客服」也可直接用） |
 | 交易后端 API | <http://localhost:8080> |
 | 客服后端健康检查 | <http://localhost:8090/api/health> |
 | RabbitMQ 管理界面 | <http://localhost:15672> |

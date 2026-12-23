@@ -15,13 +15,6 @@ services:
     depends_on:
       pgvector:
         condition: service_healthy
-  frontend:
-    build: ./frontend
-    ports: ["5175:80"]
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    depends_on:
-      - agent
   pgvector:
     image: pgvector/pgvector:pg16
     environment:
