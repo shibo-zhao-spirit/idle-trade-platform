@@ -104,13 +104,12 @@
 - 本地空闲端口：`5173`（交易前端）、`8080`（交易后端）、`3306`（MySQL）、`6379`（Redis）、`5672`/`15672`（RabbitMQ 及管理界面）；带智能客服时另需 `5175`（客服前端）、`8090`（客服后端）、`5433`（客服 PostgreSQL）。
 - 无需本机安装 Java、Maven、Node 或 MySQL，全部在容器内运行。首次构建需拉取镜像并编译，耗时几分钟属正常。
 
-### 克隆两个仓库（并排放置）
+### 克隆仓库
 
-交易平台与智能客服 Agent 是两个独立仓库、独立服务。把两者克隆到同一父目录下并排放置，一键脚本默认按这个布局找客服仓库：
+交易平台与智能客服 Agent 是同一仓库下的两个独立服务，客服代码在 `support-agent/` 子目录，一键脚本默认按这个布局启动：
 
 ```bash
 git clone https://github.com/shibo-zhao-spirit/idle-trade-platform.git
-git clone https://github.com/shibo-zhao-spirit/idle-trade-support-agent.git
 cd idle-trade-platform
 ```
 
@@ -118,31 +117,31 @@ cd idle-trade-platform
 
 ```
 .
-├── idle-trade-platform/        # 本仓库
-└── idle-trade-support-agent/   # 智能客服 Agent
+├── src/、frontend/             # 交易后端与前端
+└── support-agent/              # 智能客服 Agent（独立服务）
 ```
 
 ### 配置环境变量
 
-两个仓库各复制一份示例配置（本地体验可直接用默认值，正式部署请修改其中的密码与 `JWT_SECRET`）：
+交易与客服各复制一份示例配置（本地体验可直接用默认值，正式部署请修改其中的密码与 `JWT_SECRET`）：
 
 ```bash
 cp .env.example .env
-cp ../idle-trade-support-agent/.env.example ../idle-trade-support-agent/.env
+cp support-agent/.env.example support-agent/.env
 ```
 
 客服默认 `LLM_MODE=mock`，无需任何 API Key 即可体验；接真实模型时在客服的 `.env` 中改 `LLM_MODE=real` 并填写 `LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY`。
 
 ### 一键启动（交易 + 智能客服）
 
-在交易仓库根目录执行：
+在仓库根目录执行：
 
 ```bash
 chmod +x start-all.sh stop-all.sh
 ./start-all.sh
 ```
 
-脚本依次构建并启动交易平台与智能客服，等待健康检查通过后打印访问地址。客服仓库不在并排位置时传参覆盖：`./start-all.sh /path/to/idle-trade-support-agent`。
+脚本依次构建并启动交易平台与智能客服，等待健康检查通过后打印访问地址。
 
 启动后访问：
 
@@ -185,7 +184,7 @@ docker compose up -d --build
 ### 常见问题
 
 - **端口被占用**（启动报 `port is already allocated`）：交易前端端口可在 `.env` 中加 `FRONTEND_PORT=5174` 后重新启动，访问地址随之变为 <http://localhost:5174>；交易后端端口改 `SERVER_PORT`。MySQL `3306`、Redis `6379`、RabbitMQ `5672` 被本机已有服务占用时，先停掉本机对应服务，或改 `docker-compose.yml` 中对应服务的宿主机映射端口。
-- **右下角智能客服打不开/报错**：多半是客服服务没起。确认客服仓库已按上文并排克隆并复制了 `.env`，用 `./start-all.sh` 启动（只跑 `docker compose up` 只起交易）；再访问 <http://localhost:8090/api/health> 确认客服后端正常，异常时看客服目录下 `docker compose logs`。
+- **右下角智能客服打不开/报错**：多半是客服服务没起。确认已按上文复制客服的 `.env`，用 `./start-all.sh` 启动（只跑 `docker compose up` 只起交易）；再访问 <http://localhost:8090/api/health> 确认客服后端正常，异常时看客服目录下 `docker compose logs`。
 - **页面能开但登录/列表报错**：后端可能还在初始化，等 1–2 分钟刷新；仍异常时 `docker compose ps` 看各容器状态、`docker compose logs app` 看后端日志。
 - **改了代码没生效**：容器版需重新构建，`./start-all.sh` 或 `docker compose up -d --build`。
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # 一键启动旧物新主交易平台 + 智能客服 Agent
-# 用法: ./start-all.sh [客服仓库路径]   默认 ../idle-trade-support-agent（与本仓库并排）
+# 用法: ./start-all.sh [客服仓库路径]   默认 ./support-agent（本仓库子目录）
 set -e
 cd "$(dirname "$0")"
-SUPPORT_DIR="${1:-../idle-trade-support-agent}"
+SUPPORT_DIR="${1:-./support-agent}"
 
 # docker compose 会自动读取 .env，但本脚本的健康检查和地址打印不会；
 # 未显式传 FRONTEND_PORT 时，从 .env 里取，避免端口改过后等错端口。
@@ -19,7 +19,7 @@ if [ -d "$SUPPORT_DIR" ]; then
   echo "==> 启动智能客服 Agent ($SUPPORT_DIR)..."
   (cd "$SUPPORT_DIR" && docker compose up -d --build)
 else
-  echo "!! 未找到客服仓库: $SUPPORT_DIR，跳过客服（可传路径参数覆盖）"
+  echo "!! 未找到客服目录: $SUPPORT_DIR，跳过客服（可传路径参数覆盖）"
 fi
 
 wait_port() {
